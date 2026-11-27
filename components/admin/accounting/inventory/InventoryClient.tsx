@@ -40,6 +40,8 @@ interface Item {
   byWarehouse: Record<string, number>;
   avgCost?: string;
   value?: string;
+  /** مقدار مشخصه‌ی انتخاب‌شده‌ی مدل کالا */
+  spec: string | null;
 }
 interface Data {
   items: Item[];
@@ -47,6 +49,8 @@ interface Data {
   summary: { value: string | null; products: number; negative: number };
   more: boolean;
   can: { cost: boolean; manage: boolean };
+  specFields: { id: string; name: string }[];
+  specValues: { value: string; label: string; n: number }[];
 }
 
 type Filter = "instock" | "all" | "low" | "negative" | "noproduct" | "inactive";
@@ -62,6 +66,9 @@ export default function InventoryClient() {
   const groups = useItemGroups();
   const router = useRouter();
   const [wh, setWh] = useState("");
+  // ستون و فیلتر مشخصه‌ی مدل (docs/plans/item-specs.md بخش ۹)
+  const [spec, setSpec] = useState("");
+  const [specValue, setSpecValue] = useState("");
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   // تاریخ تعریف (webhesab-parity.md بخش ۱۲) — `?from=` از جای دیگر هم می‌آید
@@ -72,13 +79,15 @@ export default function InventoryClient() {
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [status, setStatus] = useState<string[] | null | undefined>(undefined);
 
-  useEffect(() => setTake(PAGE), [q, filter, wh, groupId, from, to]);
+  useEffect(() => setTake(PAGE), [q, filter, wh, groupId, from, to, spec, specValue]);
 
   const load = useCallback(() => {
     const p = new URLSearchParams({ filter, take: String(take) });
     if (q.trim()) p.set("q", q.trim());
     if (wh) p.set("warehouseId", wh);
     if (groupId) p.set("groupId", groupId);
+    if (spec) p.set("spec", spec);
+    if (spec && specValue) p.set("specValue", specValue);
     if (dates && from) p.set("from", from);
     if (dates && to) p.set("to", to);
     api<Data>(`/api/admin/accounting/inventory?${p}`)
@@ -87,7 +96,7 @@ export default function InventoryClient() {
         setError(null);
       })
       .catch((e) => setError(e.message));
-  }, [q, filter, wh, groupId, dates, from, to, take]);
+  }, [q, filter, wh, groupId, dates, from, to, take, spec, specValue]);
   useEffect(() => {
     const h = setTimeout(load, q ? 250 : 0);
     return () => clearTimeout(h);
@@ -170,6 +179,26 @@ export default function InventoryClient() {
             ))}
           </select>
         )}
+        {!!data?.specFields.length && (
+          <select value={spec} onChange={(e) => { setSpec(e.target.value); setSpecValue(""); }} className={`${inputCls} !w-auto !py-1.5 text-xs`} aria-label="مشخصه">
+            <option value="">ستون مشخصه…</option>
+            {data.specFields.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {spec && !!data?.specValues.length && (
+          <select value={specValue} onChange={(e) => setSpecValue(e.target.value)} className={`${inputCls} !w-auto !py-1.5 text-xs`} aria-label="مقدار مشخصه">
+            <option value="">همه‌ی مقدارها</option>
+            {data.specValues.map((v) => (
+              <option key={v.value} value={v.value}>
+                {v.label} ({faNum(v.n)} مدل)
+              </option>
+            ))}
+          </select>
+        )}
         {multi && (
           <Chips
             value={wh}
@@ -210,6 +239,11 @@ export default function InventoryClient() {
                     کد <span dir="ltr">{faNum(i.sku)}</span>
                   </span>
                   {!i.isActive && <Badge>غیرفعال</Badge>}
+                  {spec && (
+                    <span className="text-blue-600 dark:text-blue-300 font-bold">
+                      {data.specFields.find((f) => f.id === spec)?.name}: {i.spec ?? "—"}
+                    </span>
+                  )}
                   {dates && <span>تعریف {formatJalali(new Date(i.createdAt))}</span>}
                   {i.link?.variant && <span className="text-emerald-600">تنوع «{i.link.variant}» در {i.link.product}</span>}
                   {!i.hasProduct && (i.sellOnline ? <span className="text-amber-600">بی‌محصول</span> : <span>فروش آنلاین ندارد</span>)}

@@ -9,6 +9,7 @@ import { listGroups } from "@/lib/accounting/inventory/catalog";
 import { ensureDefaultWarehouse } from "@/lib/accounting/inventory/docs";
 import { itemLinks } from "@/lib/accounting/inventory/to-product";
 import { rangeFrom } from "@/lib/accounting/api";
+import { displayValue } from "@/lib/accounting/inventory/specs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
  * (`AccItem`، docs/plans/inventory-items.md). «همه» یعنی کالاهای فعال.
  * from/to = تاریخ تعریف کالا (روز تهران)؛ با آن ترتیب «تازه‌ترین اول» (webhesab-parity.md بخش ۱۲).
  * بها و ارزش فقط با ACC_COST_VIEW.
+ * &spec=<مشخصه>[&specValue=] — ستون و فیلتر مشخصه‌ی مدل (docs/plans/item-specs.md بخش ۹).
  */
 export async function GET(req: Request) {
   const guard = await requirePermission(["ACC_VIEW", "ACC_INVENTORY"]);
@@ -65,11 +67,18 @@ export async function GET(req: Request) {
     const at = (d: Date) => new Date(d.getTime() - 3.5 * 3_600_000);
     where.createdAt = { ...(from ? { gte: at(from) } : {}), ...(to ? { lt: at(new Date(to.getTime() + 86_400_000)) } : {}) };
   }
+  // مشخصه‌ی مدل: فقط کالاهای مدل‌هایی که این مقدار را دارند
+  const specFieldId = url.searchParams.get("spec");
+  const specValue = url.searchParams.get("specValue");
+  if (specFieldId && specValue) {
+    const models = await prisma.accModelSpec.findMany({ where: { fieldId: specFieldId, value: specValue }, select: { modelId: true } });
+    where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { modelId: { in: models.map((m) => m.modelId) } }];
+  }
   if (filter === "noproduct") {
     // نه محصول هم‌شناسه، نه تنوعی که به کالا وصل باشد (فاز ۵)
     const bare = await prisma.$queryRaw<{ id: string }[]>`SELECT i.id FROM "AccItem" i WHERE NOT EXISTS (SELECT 1 FROM "Product" p WHERE p.id = i.id)
       AND NOT EXISTS (SELECT 1 FROM "ProductVariant" v WHERE v."accItemId" = i.id)`;
-    where.AND = [{ id: { in: bare.map((r) => r.id) } }];
+    where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { id: { in: bare.map((r) => r.id) } }];
   }
 
   const found = await prisma.accItem.findMany({
@@ -87,6 +96,23 @@ export async function GET(req: Request) {
     prisma.accItem.findMany({ where: { id: { in: ids }, sellOnline: false }, select: { id: true } }),
   ]);
   const offline = new Set(flags.map((f) => f.id));
+  // ستون مشخصه + فهرست مقدارهای آن برای فیلتر
+  const specFields = await prisma.accSpecField.findMany({ where: { values: { some: {} } }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true, type: true, unit: true, options: true } });
+  const specField = specFieldId ? specFields.find((f) => f.id === specFieldId) : undefined;
+  const specOf = new Map<string, string>();
+  let specValues: { value: string; label: string; n: number }[] = [];
+  if (specField) {
+    const modelIds = (await prisma.accItem.findMany({ where: { id: { in: ids }, modelId: { not: null } }, select: { id: true, modelId: true } }));
+    const vals = await prisma.accModelSpec.findMany({ where: { fieldId: specField.id, modelId: { in: [...new Set(modelIds.map((m) => m.modelId!))] } }, select: { modelId: true, value: true } });
+    const groups = await prisma.accModelSpec.groupBy({ by: ["value"], where: { fieldId: specField.id }, _count: { _all: true } });
+    const partyName = specField.type === "PARTY"
+      ? new Map((await prisma.accParty.findMany({ where: { id: { in: [...new Set([...vals.map((v) => v.value), ...groups.map((g) => g.value)])] } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]))
+      : new Map<string, string>();
+    const show = (v: string) => displayValue(specField, v, (id) => partyName.get(id));
+    const byModel = new Map(vals.map((v) => [v.modelId, show(v.value)]));
+    for (const m of modelIds) if (byModel.has(m.modelId!)) specOf.set(m.id, byModel.get(m.modelId!)!);
+    specValues = groups.map((g) => ({ value: g.value, label: show(g.value), n: g._count._all })).sort((a, b) => b.n - a.n).slice(0, 200);
+  }
   let items = ids.map((id) => {
     const c = cards.get(id)!;
     return {
@@ -103,6 +129,7 @@ export async function GET(req: Request) {
       createdAt: created.get(id)!,
       siteStock: c.siteStock,
       lowStockThreshold: c.lowStockThreshold,
+      spec: specOf.get(id) ?? null,
       ...rows.get(id)!,
     };
   });
@@ -122,6 +149,8 @@ export async function GET(req: Request) {
       warehouses,
       summary: { value: totals?._sum.totalValue ?? null, products: kinds.length, negative: negative.length },
       more: filter !== "low" && found.length === take,
+      specFields: specFields.map((f) => ({ id: f.id, name: f.name })),
+      specValues,
       can: { cost: withCost, manage: can(guard.access, "ACC_INVENTORY") },
     }),
   );

@@ -12,6 +12,8 @@ import { GripVertical, Plus, Sparkles } from "lucide-react";
 import { faNum } from "@/lib/accounting/money";
 import InventoryTabs from "./InventoryTabs";
 import ModelSpecsSheet, { VisBadge, VIS } from "./ModelSpecsSheet";
+import SpecsGrid from "./SpecsGrid";
+import LegacySpecsImport from "./LegacySpecsImport";
 import { api, Badge, btn, Card, Chips, Empty, ErrorText, Field, inputCls, PageHeader, Segmented, Sheet } from "../ui";
 
 type FieldType = "TEXT" | "NUMBER" | "SELECT" | "MULTI" | "BOOL" | "PARTY" | "DATE";
@@ -64,12 +66,13 @@ interface ModelRow {
   total: number;
 }
 
-type Tab = "models" | "templates" | "fields";
+type Tab = "models" | "grid" | "templates" | "fields" | "legacy";
+const TABS: Tab[] = ["models", "grid", "templates", "fields", "legacy"];
 
 export default function SpecsClient() {
   const router = useRouter();
   const sp = useSearchParams();
-  const tab = (["models", "templates", "fields"].includes(sp.get("tab") ?? "") ? sp.get("tab") : "models") as Tab;
+  const tab = ((TABS as string[]).includes(sp.get("tab") ?? "") ? sp.get("tab") : "models") as Tab;
   const setTab = (t: Tab) => router.replace(`?tab=${t}`, { scroll: false });
   const [lib, setLib] = useState<Lib | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -99,18 +102,22 @@ export default function SpecsClient() {
         }
       />
       <InventoryTabs />
-      <Segmented
+      <Chips
         value={tab}
         onChange={setTab}
         options={[
           { value: "models", label: "مشخصات مدل‌ها" },
+          { value: "grid", label: "ویرایش جدولی" },
           { value: "templates", label: `قالب‌ها${lib ? ` (${faNum(lib.templates.length)})` : ""}` },
           { value: "fields", label: `مشخصه‌ها${lib ? ` (${faNum(lib.fields.length)})` : ""}` },
+          { value: "legacy", label: "از نرم‌افزار قبلی" },
         ]}
       />
       <ErrorText>{error}</ErrorText>
       {toast && <p className="text-xs font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-500/10 rounded-xl px-3 py-2">{toast}</p>}
       {lib && tab === "models" && <ModelsTab lib={lib} onToast={setToast} goTemplates={() => setTab("templates")} />}
+      {lib && tab === "grid" && <SpecsGrid templates={lib.templates} groups={lib.groups} onToast={setToast} />}
+      {lib && tab === "legacy" && <LegacySpecsImport fields={lib.fields} templates={lib.templates} groups={lib.groups} reload={load} onToast={setToast} />}
       {lib && tab === "templates" && <TemplatesTab lib={lib} reload={load} onToast={setToast} />}
       {lib && tab === "fields" && <FieldsTab lib={lib} reload={load} />}
     </div>

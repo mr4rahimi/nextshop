@@ -16,6 +16,7 @@ import { INVOICE_SOURCE } from "../invoices/service";
 import { groupTree } from "../inventory/counts";
 import { CHANNEL_LABELS } from "./profit";
 import type { Db, DateRange } from "./common";
+import { modelSpecMap } from "../inventory/specs";
 
 /** بُعدهای ثابت؛ به‌علاوه‌ی `axis:<id>` و `spec:<نام>` */
 export const FIXED_DIMS = ["item", "model", "group", "group1", "supplier", "customer", "warehouse", "channel", "terminal", "seller", "month"] as const;
@@ -248,6 +249,8 @@ export async function salesAnalysis(
   const axis = axisId ? await db.accAxis.findUnique({ where: { id: axisId }, include: { values: { select: { id: true, value: true } } } }) : null;
   const valueName = new Map(axis?.values.map((v) => [v.id, v.value]) ?? []);
   const specKey = by.startsWith("spec:") ? by.slice(5) : null;
+  // مشخصه‌ی ساختاریافته‌ی مدل (قالب مشخصات، docs/plans/item-specs.md) اول، بعد مشخصه‌ی قدیمی JSON
+  const structured = specKey ? await modelSpecMap(models.map((m) => m.id), db) : null;
 
   const groupPath = (id: string) => {
     const parts: string[] = [];
@@ -309,7 +312,7 @@ export async function salesAnalysis(
           return v ? [v, valueName.get(v) ?? "—"] : [NONE, `بی ${axis?.name ?? "مقدار"}`];
         }
         const m = it?.modelId ? modelOf.get(it.modelId) : undefined;
-        const v = specKey ? specsOf(m?.specs)[specKey]?.trim() : undefined;
+        const v = specKey && m ? (structured?.get(m.id)?.get(specKey) ?? specsOf(m.specs)[specKey]?.trim()) : undefined;
         return v ? [`s:${v}`, v] : [NONE, `بی ${specKey ?? ""}`];
       }
     }
@@ -479,12 +482,19 @@ const specsOf = (raw: unknown): Record<string, string> => {
 
 /** گزینه‌های «بر اساس»: محورها و کلیدهای مشخصه‌ی مدل که واقعاً هستند */
 export async function salesDims(db: Db) {
-  const [axes, models] = await Promise.all([
+  const [axes, models, fields] = await Promise.all([
     db.accAxis.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }], select: { id: true, name: true } }),
     db.accItemModel.findMany({ select: { specs: true }, take: 20_000 }),
+    db.accSpecField.findMany({ where: { type: { not: "BOOL" } }, select: { name: true, _count: { select: { values: true } } } }),
   ]);
   const count = new Map<string, number>();
-  for (const m of models) for (const [k, v] of Object.entries(specsOf(m.specs))) if (typeof v === "string" && v.trim()) count.set(k, (count.get(k) ?? 0) + 1);
+  for (const f of fields) if (f._count.values) count.set(f.name, f._count.values);
+  // کلید قدیمی هم‌نام مشخصه‌ی ساختاریافته دوباره نیاید («تامین کننده» کنار «تأمین‌کننده»)
+  const same = (x: string) => x.replace(/[أإ]/g, "ا").replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/[\u200c\s]+/g, " ").trim().toLowerCase();
+  const structured = new Set(fields.map((f) => same(f.name)));
+  for (const m of models)
+    for (const [k, v] of Object.entries(specsOf(m.specs)))
+      if (typeof v === "string" && v.trim() && (!structured.has(same(k)) || count.has(k))) count.set(k, (count.get(k) ?? 0) + 1);
   const specs = [...count].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([k]) => k);
   return { axes, specs };
 }
