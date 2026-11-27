@@ -7,6 +7,8 @@ import { usePathname } from "next/navigation";
 
 const TABS = [
   { href: "/admin/accounting/inventory", label: "موجودی", exact: true },
+  { href: "/admin/accounting/inventory/passport", label: "شناسنامه‌ی کالا" },
+  { href: "/admin/accounting/inventory/specs", label: "مشخصات و قالب‌ها" },
   { href: "/admin/accounting/inventory/quick", label: "ورود سریع" },
   { href: "/admin/accounting/inventory/split", label: "تفکیک خرید" },
   { href: "/admin/accounting/inventory/relabel", label: "برچسب‌گذاری دوباره" },

@@ -79,6 +79,8 @@ export const DESKTOP_CATEGORIES: DesktopCategory[] = [
     icon: fx("File cabinet"), tone: "orange",
     apps: [
       { href: "/admin/accounting/inventory", label: "کالا و انبار", icon: fx("File cabinet") },
+      { href: "/admin/accounting/inventory/passport", label: "شناسنامه‌ی کالا", icon: fx("Dna"), keywords: "شناسنامه کالا کد مدل کد تنوع مشخصات جنس پارچه تأمین کننده فروش ماهانه قیمت تمام شده موجودی" },
+      { href: "/admin/accounting/inventory/specs", label: "مشخصات و قالب‌ها", icon: fx("Thread"), keywords: "قالب مشخصات گروه مشخصات جنس پارچه کالیته برند کالکشن یقه آستین فیلتر سایت" },
       { href: "/admin/accounting/inventory/quick", label: "ورود سریع کالا", icon: fx("High voltage") },
       { href: "/admin/accounting/inventory/warehouses", label: "انبارها", icon: fx("Department store") },
       { href: "/admin/accounting/inventory/transfers", label: "حواله‌ها", icon: fx("Left-right arrow"), badge: "transfers", keywords: "در راه تأیید دریافت" },

@@ -60,12 +60,19 @@ export default function EditProductPage() {
             ? product.images.sort((a: any, b: any) => a.sortOrder - b.sortOrder).map((img: any) => img.url)
             : [],
           specs: Array.isArray(product.specs)
-            ? product.specs.map((s: any) => ({
-                specItemId: s.specItemId,
-                title:      s.specItem?.title ?? s.specItemId,
-                value:      s.value,
-              }))
+            ? product.specs
+                .map((s: any) => ({
+                  specItemId: s.specItemId,
+                  title:      s.specItem?.title ?? s.specItemId,
+                  value:      s.value,
+                  // گروه مدیریت‌شده‌ی قالب مشخصات حسابداری — قفل (docs/plans/item-specs.md)
+                  managed:    (product.managed?.specGroupIds ?? []).includes(s.specItem?.groupId),
+                  order:      s.specItem?.sortOrder ?? 0,
+                }))
+                .sort((a: any, b: any) => Number(b.managed) - Number(a.managed) || a.order - b.order)
+                .map(({ order: _o, ...r }: any) => r)
             : [],
+          accManaged: product.managed?.template ? { modelId: product.managed.modelId, template: product.managed.template } : null,
           // کلید نبود = روشن (همان پیش‌فرض صفحه‌ی محصول)؛ اکثر محصولات `{}` دارند
           relatedSettings: { ...EMPTY_FORM.relatedSettings, ...(product.relatedSettings ?? {}) },
         });

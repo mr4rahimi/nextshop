@@ -7,6 +7,7 @@ import { submitToIndexNow, productUrl } from "@/lib/indexnow";
 import { logActivityAsync, diffFields, summarizeChanges } from "@/lib/activity";
 import { resolveSlugInput } from "@/lib/slug";
 import { redirectSlugChange } from "@/lib/slugRedirect";
+import { managedRows } from "@/lib/item-specs-store";
 
 // ─── GET /api/admin/products/[id] ────────────────────────────────────────────
 export async function GET(
@@ -29,7 +30,9 @@ export async function GET(
     return NextResponse.json({ error: "محصول یافت نشد" }, { status: 404 });
   }
 
-  return NextResponse.json(serialize(product));
+  // ردیف‌های قالب مشخصات حسابداری — فرم قفلشان می‌کند (docs/plans/item-specs.md)
+  const managed = await managedRows(id);
+  return NextResponse.json(serialize({ ...product, managed }));
 }
 
 // ─── PUT /api/admin/products/[id] ────────────────────────────────────────────
@@ -88,9 +91,14 @@ export async function PUT(
     return NextResponse.json({ error: "نشانی (slug) نامعتبر است." }, { status: 400 });
   }
 
+  // مشخصات گروه‌های مدیریت‌شده (قالب حسابداری) را فرم نمی‌نویسد و پاک نمی‌کند
+  const managed = has("specs") ? await managedRows(id) : null;
+  const managedItems = managed?.specGroupIds.length
+    ? new Set((await prisma.specItem.findMany({ where: { groupId: { in: managed.specGroupIds } }, select: { id: true } })).map((x) => x.id))
+    : new Set<string>();
   const specRows: { specItemId: string; value: string }[] | undefined = has("specs")
     ? (Array.isArray(body.specs) ? body.specs : [])
-        .filter((sp: any) => sp?.specItemId)
+        .filter((sp: any) => sp?.specItemId && !managedItems.has(sp.specItemId))
         .map((sp: any) => ({ specItemId: sp.specItemId, value: sp.value ?? "" }))
     : undefined;
 
@@ -100,7 +108,7 @@ export async function PUT(
     const updated = await prisma.$transaction(async (tx) => {
       // جایگزینی کامل فقط وقتی معنا دارد که خود کلید در بدنه آمده باشد
       if (imageUrls) await tx.productImage.deleteMany({ where: { productId: id } });
-      if (specRows)  await tx.productSpecValue.deleteMany({ where: { productId: id } });
+      if (specRows)  await tx.productSpecValue.deleteMany({ where: { productId: id, specItemId: { notIn: [...managedItems] } } });
 
       const saved = await tx.product.update({
         where: { id },

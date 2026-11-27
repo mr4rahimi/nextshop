@@ -15,9 +15,12 @@ import { categoryOptions } from "@/lib/category-tree";
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface Category { id: string; title: string; parentId?: string | null }
 interface Brand    { id: string; title: string }
-interface SpecGroup { id: string; title: string; items: { id: string; title: string }[] }
+interface SpecGroup { id: string; title: string; accTemplateId?: string | null; items: { id: string; title: string }[] }
 interface FaqItem  { q: string; a: string }
-interface SpecRow  { specItemId: string; title: string; value: string }
+/** `managed`: از قالب مشخصات حسابداری — فقط‌خواندنی (docs/plans/item-specs.md) */
+interface SpecRow  { specItemId: string; title: string; value: string; managed?: boolean }
+/** مدل حسابداری محصول وقتی مشخصاتش از قالب می‌آید */
+export interface AccManaged { modelId: string | null; template: string | null }
 interface RelatedSettings {
   categoryEnabled: boolean;
   categorySort: "newest" | "popular";
@@ -44,6 +47,7 @@ export interface FormState {
   relatedSettings: RelatedSettings;
   downloadTitle: string;
   downloadUrl: string;
+  accManaged?: AccManaged | null;
 }
 
 export const EMPTY_FORM: FormState = {
@@ -104,6 +108,8 @@ const ta  = `${inp} resize-none`;
 function AttributesSection({ categoryId, productId }: { categoryId: string; productId?: string }) {
   const [attributeGroups, setAttributeGroups] = useState<any[]>([]);
   const [selectedValues, setSelectedValues] = useState<Record<string, string>>({});
+  /** ویژگی‌هایی که قالب مشخصات حسابداری می‌نویسد — قفل */
+  const [locked, setLocked] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -134,6 +140,7 @@ function AttributesSection({ categoryId, productId }: { categoryId: string; prod
           values[attr.attributeId] = attr.attributeValueId;
         });
         setSelectedValues(values);
+        setLocked(new Set(attrs.filter(a => a.managed).map(a => a.attributeId)));
       })
       .catch(() => {});
   }, [productId]);
@@ -200,11 +207,13 @@ function AttributesSection({ categoryId, productId }: { categoryId: string; prod
           </h4>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {group.attributeGroup.attributes.map((attr: any) => (
-              <Field key={attr.id} label={attr.title}>
+              <Field key={attr.id} label={locked.has(attr.id) ? `🔒 ${attr.title} — از حسابداری` : attr.title}>
                 <select
                   value={selectedValues[attr.id] || ""}
+                  disabled={locked.has(attr.id)}
+                  title={locked.has(attr.id) ? "از قالب مشخصات حسابداری می‌آید — در «شناسنامه‌ی کالا» ویرایش کنید" : undefined}
                   onChange={e => setSelectedValues(prev => ({ ...prev, [attr.id]: e.target.value }))}
-                  className={inp}
+                  className={`${inp} ${locked.has(attr.id) ? "opacity-70 cursor-not-allowed" : ""}`}
                 >
                   <option value="">انتخاب کنید...</option>
                   {attr.values.map((val: any) => (
@@ -465,12 +474,17 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
   function selectSpecGroup(groupId: string) {
     const g = specGroups.find(x => x.id === groupId);
     if (!g) return;
-    set("specs", g.items.map(it => ({
-      specItemId: it.id, title: it.title,
-      value: form.specs.find(e => e.specItemId === it.id)?.value ?? "",
-    })));
+    // ردیف‌های قالب حسابداری سر جایشان می‌مانند
+    set("specs", [
+      ...form.specs.filter(s => s.managed),
+      ...g.items.map(it => ({
+        specItemId: it.id, title: it.title,
+        value: form.specs.find(e => e.specItemId === it.id)?.value ?? "",
+      })),
+    ]);
   }
   function updateSpec(i: number, val: string) {
+    if (form.specs[i]?.managed) return;
     const arr = [...form.specs]; arr[i] = { ...arr[i], value: val }; set("specs", arr);
   }
 
@@ -953,11 +967,23 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
 
         {}
         <Section title="مشخصات فنی (Specs)" icon="⚙️" defaultOpen={false}>
+          {form.accManaged?.template && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-blue-50 dark:bg-blue-500/10 px-3 py-2.5 text-xs text-blue-800 dark:text-blue-200">
+              <span>
+                🔒 مشخصات قالب «{form.accManaged.template}» از حسابداری می‌آید و این‌جا قفل است.
+              </span>
+              {form.accManaged.modelId && (
+                <a href={`/admin/accounting/inventory/passport?model=${form.accManaged.modelId}`} target="_blank" rel="noreferrer" className="font-black underline">
+                  ویرایش در شناسنامه‌ی کالا ←
+                </a>
+              )}
+            </div>
+          )}
           <Field label="انتخاب گروه مشخصات">
             <select className={inp} defaultValue=""
               onChange={e => e.target.value && selectSpecGroup(e.target.value)}>
               <option value="">انتخاب گروه...</option>
-              {specGroups.map(g => <option key={g.id} value={g.id}>{g.title}</option>)}
+              {specGroups.filter(g => !g.accTemplateId).map(g => <option key={g.id} value={g.id}>{g.title}</option>)}
             </select>
           </Field>
           {form.specs.length > 0 && (
@@ -972,10 +998,12 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
                 <tbody className="divide-y divide-gray-50 dark:divide-white/[0.04]">
                   {form.specs.map((s, i) => (
                     <tr key={i}>
-                      <td className="px-4 py-2 text-xs font-bold text-gray-600 dark:text-gray-400 w-40">{s.title}</td>
+                      <td className="px-4 py-2 text-xs font-bold text-gray-600 dark:text-gray-400 w-40">{s.managed ? `🔒 ${s.title}` : s.title}</td>
                       <td className="px-4 py-2">
-                        <input value={s.value} className={`${inp} py-1.5`}
+                        <input value={s.value} className={`${inp} py-1.5 ${s.managed ? "opacity-70 cursor-not-allowed" : ""}`}
                           placeholder="مقدار را وارد کنید"
+                          readOnly={s.managed}
+                          title={s.managed ? "از قالب مشخصات حسابداری می‌آید" : undefined}
                           onChange={e => updateSpec(i, e.target.value)} />
                       </td>
                     </tr>

@@ -713,12 +713,16 @@ model CartItem {
 }
 
 model SpecGroup {
-  id        String     @id @default(cuid())
-  title     String
-  isActive  Boolean    @default(true)
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-  items     SpecItem[]
+  id            String           @id @default(cuid())
+  title         String
+  isActive      Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  /// گروه «مدیریت‌شده» — مقدارهایش را فقط `publishModelSpecs` از قالب مشخصات حسابداری می‌نویسد
+  /// (docs/plans/item-specs.md)؛ فرم محصول آن را قفل نشان می‌دهد و ذخیره‌ی فرم دستش نمی‌زند
+  accTemplateId String?          @unique
+  accTemplate   AccSpecTemplate? @relation(fields: [accTemplateId], references: [id], onDelete: SetNull)
+  items         SpecItem[]
 
   @@index([isActive])
 }
@@ -1223,17 +1227,19 @@ model AttributeGroup {
 }
 
 model Attribute {
-  id           String             @id @default(cuid())
-  groupId      String
-  title        String
-  slug         String
-  isFilterable Boolean            @default(true)
-  sortOrder    Int                @default(0)
-  createdAt    DateTime           @default(now())
-  updatedAt    DateTime           @updatedAt
-  group        AttributeGroup     @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  values       AttributeValue[]
-  products     ProductAttribute[]
+  id            String             @id @default(cuid())
+  groupId       String
+  title         String
+  slug          String
+  isFilterable  Boolean            @default(true)
+  sortOrder     Int                @default(0)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  group         AttributeGroup     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  values        AttributeValue[]
+  products      ProductAttribute[]
+  /// مشخصه‌های قالب حسابداری که «قابل فیلتر»ند و در این ویژگی منتشر می‌شوند
+  accSpecFields AccSpecField[]
 
   @@unique([groupId, slug])
   @@index([groupId])
@@ -4808,42 +4814,124 @@ model AccPriceChange {
 
 /// گروه کالا — درختی (پوشاک ← پیراهن)
 model AccItemGroup {
-  id          String         @id @default(cuid())
-  parentId    String?
-  name        String
+  id            String            @id @default(cuid())
+  parentId      String?
+  name          String
   /// کد عددی گروه برای `{G}` الگوی کد کالا
-  code        String?        @unique
-  sortOrder   Int            @default(0)
+  code          String?           @unique
+  sortOrder     Int               @default(0)
   /// درصد قیمت آنلاین این گروه (و زیرگروه‌های بی‌درصد)؛ خالی = از گروه بالاتر یا پیش‌فرض
-  onlinePctBp Int?
+  onlinePctBp   Int?
   /// شناسه‌ی مالیاتی (مودیان) کالاهای این گروه و زیرگروه‌های بی‌شناسه — webhesab-parity.md بخش ۳۰
-  taxCode     String?
-  createdAt   DateTime       @default(now())
-  parent      AccItemGroup?  @relation("AccItemGroupTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children    AccItemGroup[] @relation("AccItemGroupTree")
-  items       AccItem[]
-  models      AccItemModel[]
+  taxCode       String?
+  createdAt     DateTime          @default(now())
+  parent        AccItemGroup?     @relation("AccItemGroupTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children      AccItemGroup[]    @relation("AccItemGroupTree")
+  items         AccItem[]
+  models        AccItemModel[]
+  specTemplates AccSpecTemplate[]
 
   @@unique([parentId, name])
 }
 
 /// مدل کالا — «پیراهن قاجاری»؛ کالاهایش ترکیب‌های رنگ و سایزند
 model AccItemModel {
-  id          String          @id @default(cuid())
-  title       String          @unique
+  id          String           @id @default(cuid())
+  title       String           @unique
   groupId     String?
   /// محصول سایتی که از این مدل ساخته شد (فاز ۵)
   productId   String?
   /// پیشوند کد تنوع‌ها وقتی الگو `{M}` دارد — «۱۱۰۰۲۳»
-  code        String?         @unique
+  code        String?          @unique
   /// شماره‌ی تنوع بعدی برای `{V}` — هرگز برنمی‌گردد
-  nextVariant Int             @default(1)
-  /// عنوان پایه‌ی کالاها (`base`) و مشخصه‌های توضیحی (`specs`: برند، تأمین‌کننده، …)
+  nextVariant Int              @default(1)
+  /// عنوان پایه‌ی کالاها (`base`) و مشخصه‌های توضیحی قدیمی (`specs`: برند، تأمین‌کننده، …) —
+  /// مشخصه‌های ساختاریافته در `AccModelSpec` (docs/plans/item-specs.md)
   specs       Json?
-  createdAt   DateTime        @default(now())
-  group       AccItemGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  /// قالب مشخصات — «بلوز»، «کت و شلوار»
+  templateId  String?
+  createdAt   DateTime         @default(now())
+  group       AccItemGroup?    @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  template    AccSpecTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
   items       AccItem[]
   legacy      AccLegacyItem[]
+  specValues  AccModelSpec[]
+
+  @@index([templateId])
+}
+
+// ── قالب مشخصات و شناسنامه‌ی کالا (docs/plans/item-specs.md) ──
+
+/// کتابخانه‌ی مشخصه‌ها — یک «جنس پارچه» برای همه‌ی قالب‌ها تا گزارش‌ها یکدست باشند.
+/// مشخصه‌ی ثابت کل مدل است؛ هر چه در یک مدل فرق می‌کند (رنگ، سایز، دراپ) محور تنوع (`AccAxis`) است.
+model AccSpecField {
+  id               String                 @id @default(cuid())
+  name             String                 @unique
+  /// TEXT | NUMBER | SELECT | MULTI | BOOL | PARTY | DATE — `lib/accounting/inventory/specs.ts`
+  type             String                 @default("TEXT")
+  /// «گرم بر متر مربع»، «٪» — کنار مقدار نمایش داده می‌شود
+  unit             String?
+  /// گزینه‌های SELECT/MULTI به ترتیب: ["پنبه", "ویسکوز", …]
+  options          Json                   @default("[]")
+  /// INTERNAL (فقط حسابداری) | PUBLIC (جدول مشخصات سایت) | FILTER (جدول + فیلتر دسته)
+  visibility       String                 @default("PUBLIC")
+  /// ویژگی سایتِ نگاشت‌شده برای FILTER — نبود هنگام اولین انتشار ساخته می‌شود
+  storeAttributeId String?
+  hint             String?
+  sortOrder        Int                    @default(0)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  storeAttribute   Attribute?             @relation(fields: [storeAttributeId], references: [id], onDelete: SetNull)
+  templates        AccSpecTemplateField[]
+  values           AccModelSpec[]
+
+  @@index([storeAttributeId])
+}
+
+/// قالب مشخصات — «بلوز»، «کت و شلوار»؛ مدل‌های کالا یکی از آن‌ها را می‌گیرند
+model AccSpecTemplate {
+  id        String                 @id @default(cuid())
+  name      String                 @unique
+  /// پیشنهاد خودکار قالب برای مدل‌های این گروه کالا (و زیرگروه‌ها)
+  groupId   String?
+  /// محورهای تنوع مورد انتظار به ترتیب — [axisId]؛ فقط راهنما و نمایش ماتریس
+  axes      Json                   @default("[]")
+  sortOrder Int                    @default(0)
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
+  group     AccItemGroup?          @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  fields    AccSpecTemplateField[]
+  models    AccItemModel[]
+  specGroup SpecGroup?
+}
+
+model AccSpecTemplateField {
+  templateId String
+  fieldId    String
+  /// سرتیتر بخش در فرم و جدول سایت: «پارچه»، «دوخت»، «خرید»
+  section    String?
+  /// در درصد تکمیل حساب می‌شود و خالی‌اش هشدار می‌دهد (ذخیره را نمی‌بندد)
+  required   Boolean         @default(false)
+  sortOrder  Int             @default(0)
+  template   AccSpecTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  field      AccSpecField    @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@id([templateId, fieldId])
+  @@index([fieldId])
+}
+
+/// مقدار مشخصه روی مدل — یک بار برای همه‌ی تنوع‌ها. MULTI: «، »جدا؛ PARTY: شناسه‌ی شخص؛
+/// NUMBER: عدد لاتین؛ BOOL: «1»/«0»؛ DATE: YYYY-MM-DD میلادی
+model AccModelSpec {
+  modelId   String
+  fieldId   String
+  value     String
+  updatedAt DateTime     @updatedAt
+  model     AccItemModel @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  field     AccSpecField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@id([modelId, fieldId])
+  @@index([fieldId, value])
 }
 
 /// شمارنده‌های الگوی کد کالا — کلید «M» یا «M:<کد گروه>»

@@ -254,6 +254,11 @@ export default function SpecGroupsPage() {
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-black text-gray-900 dark:text-white">{g.title}</p>
                       <p className="text-[11px] text-gray-400">{g.items.length} مشخصه</p>
+                      {g.accTemplateId && (
+                        <a href="/admin/accounting/inventory/specs?tab=templates" className="text-[11px] font-bold text-blue-600 hover:underline">
+                          🔒 از قالب مشخصات حسابداری — ویرایش آن‌جا
+                        </a>
+                      )}
                     </div>
 
                     {}
@@ -262,7 +267,7 @@ export default function SpecGroupsPage() {
                     </span>
 
                     {}
-                    <div className="flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+                    {!g.accTemplateId && <div className="flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
                       <button onClick={() => handleEdit(g)}
                         className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 flex items-center justify-center text-gray-400 hover:text-blue-600 hover:border-blue-300 dark:hover:border-blue-500/30 transition-all">
                         <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -275,7 +280,7 @@ export default function SpecGroupsPage() {
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                         </svg>
                       </button>
-                    </div>
+                    </div>}
                   </div>
 
                   {}

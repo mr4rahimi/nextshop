@@ -20,6 +20,7 @@ import { applyOnlinePrices } from "./online-price";
 import { AccError } from "../errors";
 import { ensureAxisValues } from "./catalog";
 import { attrKeyOf } from "./items";
+import { publishModelSpecs } from "./specs";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 type Tx = Prisma.TransactionClient;
@@ -523,6 +524,8 @@ export async function createFromModel(tx: Tx, input: FromModelInput) {
   for (const s of plan.specs)
     await tx.productAttribute.create({ data: { productId: product.id, attributeId: attrOf.get(s.axisId)!, attributeValueId: await ensure(s.axisId, s.value, false) } });
   await tx.accItemModel.update({ where: { id: plan.model.id }, data: { productId: product.id } });
+  // مشخصات قالب مدل ← جدول مشخصات، فیلتر دسته و برند محصول تازه (docs/plans/item-specs.md بخش ۵)
+  await publishModelSpecs(tx, plan.model.id);
   // کلید قیمت آنلاین روشن ← قیمت تنوع‌ها از قاعده (docs/plans/inventory-items.md بخش ۱۴)
   if (input.price === undefined || input.price === null) await applyOnlinePrices(tx, plan.variants.map((v) => v.itemId));
   return { product, variants: variants.length, skipped: plan.skipped };

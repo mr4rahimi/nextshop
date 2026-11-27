@@ -9,7 +9,7 @@
  */
 
 import {
-  Activity, ArrowLeftRight, Banknote, Building2, Gift, Paperclip, ScanSearch, HandCoins, CalendarClock, ChartColumn, ChartPie, ClipboardList, ClipboardCheck,
+  Activity, ArrowLeftRight, Banknote, Building2, Gift, Paperclip, ScanSearch, Dna, HandCoins, CalendarClock, ChartColumn, ChartPie, ClipboardList, ClipboardCheck,
   ClockCheck, Coins, FileSpreadsheet, FileUp, FolderTree, House, Landmark, Link2, ListTodo, NotebookPen,
   Package, PenLine, PhoneCall, PhoneForwarded, Receipt, SearchCheck, Settings,
   ShieldCheck, ShoppingBag, StickyNote, TrendingUp, Truck, Users, Wallet, Warehouse, Zap,
@@ -131,6 +131,7 @@ export const ACCOUNTING_APPS: AppItem[] = [
   { href: "/admin/accounting/loans", label: "وام و تسهیلات", icon: HandCoins, tone: "orange", perm: ["ACC_VIEW", "ACC_TREASURY"] },
   { href: "/admin/accounting/assets", label: "دارایی ثابت", icon: Armchair, tone: "indigo", perm: ["ACC_EXPENSE", "ACC_REPORTS", "ACC_SETTINGS"] },
   { href: "/admin/accounting/inventory", label: "کالا و انبار", icon: Warehouse, tone: "amber", perm: ["ACC_VIEW", "ACC_INVENTORY"], img: "acc-inventory" },
+  { href: "/admin/accounting/inventory/passport", label: "شناسنامه‌ی کالا", icon: Dna, tone: "violet", perm: ["ACC_VIEW", "ACC_INVENTORY", "ACC_REPORTS"] },
   { href: "/admin/accounting/inventory/valuation", label: "ارزیابی موجودی", icon: TrendingDown, tone: "rose", perm: ["ACC_REPORTS", "ACC_INVENTORY", "ACC_SETTINGS"] },
   { href: "/admin/accounting/vouchers", label: "اسناد", icon: NotebookPen, tone: "fuchsia", perm: ["ACC_VOUCHER", "ACC_VIEW"], tag: "حسابدار", img: "acc-vouchers" },
   { href: "/admin/accounting/attachments", label: "پیوست مدارک", icon: Paperclip, tone: "slate", perm: ["ACC_VIEW"] },
