@@ -12,6 +12,7 @@ import type {
   ProductDraft,
   CreatedProduct,
   PlatformCategory,
+  PlatformAttribute,
 } from "@/lib/integration/types";
 
 export abstract class BaseAdapter {
@@ -51,7 +52,13 @@ export abstract class BaseAdapter {
   /** درخت دسته‌های بازارگاه (فقط برگ‌ها) — برای نگاشت دسته‌های سایت */
   fetchCategories?(credentials: Record<string, string>): Promise<PlatformCategory[]>;
 
-  /** ویژگی‌های اجباری یک دسته که بدون آن‌ها ساخت محصول رد می‌شود */
+  /** همه‌ی ویژگی‌های یک دسته — پرکردن از مشخصات محصول (docs/plans/item-specs.md فاز ۳) */
+  categoryAttributes?(
+    credentials: Record<string, string>,
+    categoryId: number
+  ): Promise<PlatformAttribute[]>;
+
+  /** ویژگی‌های اجباری یک دسته که بدون آن‌ها ساخت محصول رد می‌شود — آداپتوری که `categoryAttributes` ندارد */
   requiredCategoryAttributes?(
     credentials: Record<string, string>,
     categoryId: number

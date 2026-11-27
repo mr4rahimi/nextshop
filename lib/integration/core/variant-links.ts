@@ -33,6 +33,11 @@ export interface CreateSettings {
   publish:            boolean;
   /** ارسال خودکار موجودی و قیمت تنوع‌ها هر «بازه خودکار» اتصال */
   autoSyncVariants:   boolean;
+  /**
+   * ویژگی دسته‌ی بازارگاه (عنوان نرمال) ← نام مقدار در سایت (مشخصه، محور تنوع، «برند») یا «-» = نفرست؛
+   * نبودِ کلید = تطبیق خودکار با نام — `product-attributes.ts`
+   */
+  attrMap:            Record<string, string>;
 }
 
 export const DEFAULT_CREATE_SETTINGS: CreateSettings = {
@@ -45,6 +50,7 @@ export const DEFAULT_CREATE_SETTINGS: CreateSettings = {
   untrackedStock:     10,
   publish:            false,
   autoSyncVariants:   true,
+  attrMap:            {},
 };
 
 function num(v: unknown, fallback: number, min = 0, max = Number.MAX_SAFE_INTEGER): number {
@@ -62,8 +68,15 @@ export function normalizeCreateSettings(raw: unknown): CreateSettings {
       if (k && id > 0) map[k] = Math.floor(id);
     }
   }
+  const attrMap: Record<string, string> = {};
+  if (r.attrMap && typeof r.attrMap === "object") {
+    for (const [k, v] of Object.entries(r.attrMap as Record<string, unknown>)) {
+      if (k.trim() && typeof v === "string" && v.trim() && k.length <= 100 && v.length <= 100) attrMap[k.trim()] = v.trim();
+    }
+  }
   return {
     categoryMap:        map,
+    attrMap,
     preparationDays:    Math.floor(num(r.preparationDays, d.preparationDays, 1, 60)),
     weight:             Math.floor(num(r.weight, d.weight, 1, 1_000_000)),
     packageWeight:      Math.floor(num(r.packageWeight, d.packageWeight, 1, 1_000_000)),

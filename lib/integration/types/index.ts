@@ -132,6 +132,24 @@ export interface DraftVariant {
   properties:    { property: string; value: string }[];
 }
 
+/** ویژگی دسته‌ی بازارگاه (برند، جنس، نحوه‌ی نگهداری…) — docs/integrations/create-products.md «ویژگی‌های دسته» */
+export interface PlatformAttribute {
+  id:         number;
+  title:      string;
+  required:   boolean;
+  /** متن چندخطی (باسلام نوع ۳۰۱۲) */
+  multiline:  boolean;
+  unit:       string | null;
+  /** مقدار از فهرست بسته — فعلاً فرستاده نمی‌شود */
+  selectable: boolean;
+}
+
+export interface DraftAttribute {
+  id:    number;
+  title: string;
+  value: string;
+}
+
 export interface ProductDraft {
   shopProductId:   string;
   title:           string;
@@ -147,6 +165,8 @@ export interface ProductDraft {
   weight:          number;   // گرم
   packageWeight:   number;   // گرم
   publish:         boolean;
+  /** ویژگی‌های دسته که از مشخصات پر شد — `product-attributes.ts` */
+  attributes?:     DraftAttribute[];
 }
 
 export interface CreatedProduct {

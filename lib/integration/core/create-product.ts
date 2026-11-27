@@ -15,6 +15,7 @@ import type { DraftImage, DraftVariant, ProductDraft } from "@/lib/integration/t
 import { writeLog } from "./log";
 import { enqueue } from "./queue";
 import { getCreateSettings, marketPrice, shopEffective, type CreateSettings } from "./variant-links";
+import { productValuePool, resolveAttributes } from "./product-attributes";
 
 /** سقف توضیحات باسلام */
 export const DESCRIPTION_MAX = 5000;
@@ -234,7 +235,20 @@ export async function runCreateProduct(
     return fail(e instanceof Error ? e.message : String(e));
   }
 
-  if (adapter.requiredCategoryAttributes) {
+  // ویژگی‌های دسته (برند، جنس…) از مشخصات محصول؛ اجباریِ پرنشده ← رد با نام (docs/plans/item-specs.md فاز ۳)
+  if (adapter.categoryAttributes) {
+    let attrs;
+    try {
+      attrs = await adapter.categoryAttributes(credentials, draft.categoryId);
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : String(e));
+    }
+    const resolved = resolveAttributes(attrs, await productValuePool(shopProductId), settings.attrMap);
+    if (resolved.missingRequired.length) {
+      return fail(`ویژگی اجباری دسته‌ی بازارگاه پر نشد: ${resolved.missingRequired.join("، ")} — مشخصه‌اش را برای محصول بنویسید یا در «ویژگی‌های بازارگاه» به مشخصه‌ای وصلش کنید`);
+    }
+    draft = { ...draft, attributes: resolved.attributes };
+  } else if (adapter.requiredCategoryAttributes) {
     const required = await adapter.requiredCategoryAttributes(credentials, draft.categoryId).catch(() => []);
     if (required.length) {
       return fail(`دسته‌ی انتخاب‌شده در بازارگاه ویژگی اجباری دارد (${required.join("، ")}) که از سایت پر نمی‌شود — دسته‌ی دیگری انتخاب کنید یا محصول را دستی بسازید`);
@@ -294,6 +308,7 @@ export async function runCreateProduct(
       variants: Object.keys(created.variants).length,
       photos: draft.images.length,
       price: draft.price,
+      attributes: (draft.attributes ?? []).map((a) => `${a.title}: ${a.value}`),
       status: created.statusTitle,
     },
     durationMs: Date.now() - start,

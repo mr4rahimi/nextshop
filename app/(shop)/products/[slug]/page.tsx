@@ -13,6 +13,7 @@ import {
   buildBaseMetadata,
   buildProductSchema,
   buildProductGroupSchema,
+  specSchemaProps,
   buildBreadcrumbSchema,
   buildFAQSchema,
 } from "@/lib/seo";
@@ -559,8 +560,22 @@ export default async function ProductDetailPage({
         : null,
     });
 
-  // تنوع‌دار (فاز ۴): ProductGroup با یک آفر برای هر تنوع؛ محصول ساده همان اسکیمای قبلی
+  // مشخصات فنی ← material، pattern، audience، additionalProperty (docs/plans/item-specs.md فاز ۳)
   const v = product.variants;
+  if (productSchema) {
+    const axisProps = ((v?.axes ?? []) as { title: string }[]).map((a) =>
+      /رنگ|color/i.test(a.title) ? "color" : /سایز|اندازه|size/i.test(a.title) ? "size" : /جنس|material/i.test(a.title) ? "material" : /طرح|pattern/i.test(a.title) ? "pattern" : "",
+    );
+    Object.assign(
+      productSchema,
+      specSchemaProps(
+        ((product.specs ?? []) as { value: string; specItem: { title: string } }[]).map((s) => ({ title: s.specItem.title, value: s.value })),
+        { variantProps: axisProps },
+      ),
+    );
+  }
+
+  // تنوع‌دار (فاز ۴): ProductGroup با یک آفر برای هر تنوع؛ محصول ساده همان اسکیمای قبلی
   // بدون اسکیمای پایه (محصول بی‌قیمت و بی‌نظر) گروهی هم ساخته نمی‌شود
   const finalProductSchema = v && productSchema
     ? buildProductGroupSchema(productSchema, {

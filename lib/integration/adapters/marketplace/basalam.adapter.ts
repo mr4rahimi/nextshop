@@ -23,6 +23,7 @@ import type {
   ProductDraft,
   CreatedProduct,
   PlatformCategory,
+  PlatformAttribute,
 } from "@/lib/integration/types";
 
 const OPENAPI_BASE = "https://openapi.basalam.com";
@@ -530,6 +531,9 @@ export class BasalamAdapter extends BaseAdapter {
       shipping_data:    { illegal_for_iran: false, illegal_for_same_city: false },
       ...(draft.sku ? { sku: draft.sku } : {}),
     };
+    // ویژگی‌های دسته (برند، جنس…) از مشخصات — فقط متنی (docs/plans/item-specs.md فاز ۳)
+    const attrs = (draft.attributes ?? []).filter((a) => a.value.trim());
+    if (attrs.length) body.product_attribute = attrs.map((a) => ({ attribute_id: a.id, value: a.value }));
     if (draft.variants.length) {
       body.variants = draft.variants.map((v) => ({
         primary_price: rial(v.price),
@@ -604,6 +608,33 @@ export class BasalamAdapter extends BaseAdapter {
     };
     (body.data ?? []).forEach((n) => walk(n, []));
     return out;
+  }
+
+  /**
+   * ویژگی‌های دسته — `GET openapi.basalam.com/v1/categories/{id}/attributes` (عمومی، آزموده ۱۴۰۵/۰۹/۰۶):
+   * `{data: [{title: "عمومی", attributes: [{id, title, required, type: {value: 3011 نویسه | 3012 چندخطی}, unit, selected_values}]}]}`.
+   * دسته‌های پوشاک همه متنی‌اند؛ نوع دیگر (یا `selected_values` پر) «انتخابی» شمرده و فرستاده نمی‌شود.
+   */
+  async categoryAttributes(credentials: Record<string, string>, categoryId: number): Promise<PlatformAttribute[]> {
+    const res = await this.authedFetch(credentials, `${OPENAPI_BASE}/v1/categories/${categoryId}/attributes`);
+    if (!res.ok) throw new Error(`ویژگی‌های دسته‌ی ${categoryId} باسلام دریافت نشد: ${await BasalamAdapter.errorText(res)}`);
+    type A = { id?: number; title?: string; required?: boolean; unit?: string | null; type?: { value?: number } | null; selected_values?: unknown[] | null };
+    const body = (await res.json().catch(() => null)) as { data?: { attributes?: A[] }[] } | null;
+    return (body?.data ?? []).flatMap((g) =>
+      (g.attributes ?? [])
+        .filter((a) => a.id && a.title)
+        .map((a) => {
+          const t = a.type?.value;
+          return {
+            id: a.id!,
+            title: a.title!.trim(),
+            required: !!a.required,
+            multiline: t === 3012,
+            unit: a.unit?.trim() || null,
+            selectable: !(t === 3011 || t === 3012 || t === undefined) || (Array.isArray(a.selected_values) && a.selected_values.length > 0),
+          };
+        }),
+    );
   }
 
   async requiredCategoryAttributes(credentials: Record<string, string>, categoryId: number): Promise<string[]> {

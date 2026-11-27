@@ -465,6 +465,34 @@ function buildReviewNode(r: SchemaReview) {
 }
 
 /**
+ * مشخصات فنی محصول ← ویژگی‌های schema.org — docs/plans/item-specs.md فاز ۳.
+ * جنس ← `material`، طرح ← `pattern`، کشور سازنده ← `countryOfOrigin`، جنسیت ← `audience`
+ * (suggestedGender)، رنگ/سایز فقط وقتی محور تنوع نیستند؛ و همه‌ی ردیف‌ها به‌صورت
+ * `additionalProperty` (PropertyValue). مقدار خالی یا «متفرقه» نادیده.
+ */
+export function specSchemaProps(specs: { title: string; value: string }[], opts: { variantProps?: string[] } = {}) {
+  const out: Record<string, unknown> = {};
+  const skip = new Set(opts.variantProps ?? []);
+  const rows = specs.map((s) => ({ title: s.title.trim(), value: s.value.trim() })).filter((s) => s.title && s.value && s.value !== "متفرقه" && s.value !== "—");
+  const pick = (re: RegExp) => rows.find((r) => re.test(r.title))?.value;
+  const material = pick(/^(جنس|جنس پارچه|جنس محصول|متریال|material)$/i);
+  if (material && !skip.has("material")) out.material = material;
+  const pattern = pick(/^(طرح|طرح پارچه|pattern)$/i);
+  if (pattern && !skip.has("pattern")) out.pattern = pattern;
+  const color = pick(/^(رنگ|color)$/i);
+  if (color && !skip.has("color")) out.color = color;
+  const size = pick(/^(سایز|اندازه|size)$/i);
+  if (size && !skip.has("size")) out.size = size;
+  const country = pick(/^(کشور سازنده|ساخت کشور|کشور)$/);
+  if (country) out.countryOfOrigin = { "@type": "Country", name: country };
+  const gender = pick(/^(جنسیت|مناسب برای)$/);
+  const g = gender && (/زنانه|دخترانه|زن/.test(gender) ? "female" : /مردانه|پسرانه|مرد/.test(gender) ? "male" : /یونیسکس|unisex/i.test(gender) ? "unisex" : null);
+  if (g) out.audience = { "@type": "PeopleAudience", suggestedGender: g, ...(/دخترانه|پسرانه|بچگانه|کودک/.test(gender!) ? { suggestedMaxAge: 12 } : {}) };
+  if (rows.length) out.additionalProperty = rows.slice(0, 30).map((r) => ({ "@type": "PropertyValue", name: r.title, value: r.value }));
+  return out;
+}
+
+/**
  * محصول تنوع‌دار (فاز ۴، docs/plans/inventory-items.md) — `ProductGroup` با یک `Product`
  * برای هر تنوع فعال (قیمت، موجودی و نشانی `?v=` خودش). `base` همان خروجی
  * `buildProductSchema` محصول است؛ امتیاز و نظرها روی گروه می‌مانند. محصول ساده

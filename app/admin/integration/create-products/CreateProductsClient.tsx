@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import AttributesCard from "./AttributesCard";
 
 interface Platform { code: string; name: string; connected: boolean }
 
@@ -15,6 +16,8 @@ interface Settings {
   untrackedStock: number;
   publish: boolean;
   autoSyncVariants: boolean;
+  /** ویژگی بازارگاه ← نام مشخصه — docs/plans/item-specs.md بخش ۱۱ */
+  attrMap: Record<string, string>;
 }
 
 interface Item {
@@ -373,6 +376,17 @@ export default function CreateProductsClient({ platforms, platform }: { platform
             </div>
           )}
         </div>
+      )}
+
+      {/* ویژگی‌های دسته از مشخصات محصول */}
+      {settings && data && Object.keys(settings.categoryMap).length > 0 && (
+        <AttributesCard
+          platform={platform}
+          attrMap={settings.attrMap ?? {}}
+          mappedCategories={new Set(Object.values(settings.categoryMap)).size}
+          products={data.items}
+          onSave={(attrMap) => saveSettings({ ...settings, attrMap })}
+        />
       )}
 
       {/* فهرست محصولات */}
