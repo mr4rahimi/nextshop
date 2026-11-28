@@ -12,6 +12,7 @@
  * - میانبر: Ctrl+Enter صدور.
  * - `batch` (فاز ۱۰): «یک فاکتور برای چند مشتری» — به‌جای یک طرف حساب، فهرست
  *   اشخاص با «ضریب» تعداد؛ برای هرکدام یک فاکتور جدا صادر می‌شود (همه یا هیچ).
+ * - `templateId` (webhesab-parity.md بخش ۳۵): فرم از «قالب فاکتور» پر می‌شود؛ «ذخیره به‌عنوان قالب» اقلام همین فرم را نگه می‌دارد.
  */
 
 import Link from "next/link";
@@ -26,7 +27,8 @@ import ProductPicker, { type ProductOption } from "../ProductPicker";
 import SerialField from "../inventory/SerialField";
 import PackToggle, { PerUnitHint } from "../PackToggle";
 import { api, btn, Card, ErrorText, Field, inputCls, Money, PageHeader, SectionTitle } from "../ui";
-import { Plus } from "lucide-react";
+import { BookmarkPlus, Plus } from "lucide-react";
+import TemplateMenu from "./TemplateMenu";
 import ReturnStart from "../returns/ReturnStart";
 import { ReturnReasonField } from "../returns/ReturnPicker";
 
@@ -144,6 +146,7 @@ export default function InvoiceEditor({
   pick,
   reason,
   freeStart = false,
+  templateId,
 }: {
   type?: InvoiceTypeKey;
   id?: string;
@@ -154,6 +157,8 @@ export default function InvoiceEditor({
   reason?: string;
   /** «برگشت بی‌فاکتور» از صفحه‌ی مرجوعی — بی انتخابگر خریدها */
   freeStart?: boolean;
+  /** فرم تازه از قالب فاکتور */
+  templateId?: string;
 }) {
   const router = useRouter();
   const [cfg, setCfg] = useState<FormCfg | null>(null);
@@ -181,6 +186,8 @@ export default function InvoiceEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [fromTemplate, setFromTemplate] = useState<{ id: string; name: string; missing: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const saveRef = useRef<(issue: boolean, overrideCredit?: boolean) => Promise<void>>(async () => {});
 
   const isReturn = type === "SALES_RETURN" || type === "PURCHASE_RETURN";
@@ -227,6 +234,33 @@ export default function InvoiceEditor({
           } else {
             setLines(inv.lines.map(fromDetail));
           }
+        } else if (templateId) {
+          const { template: t } = await api<{
+            template: {
+              id: string;
+              name: string;
+              type: InvoiceTypeKey;
+              party: { id: string; code: number; name: string; mobile: string | null } | null;
+              warehouseId: string | null;
+              pricesIncludeVat: boolean;
+              invoiceDiscount: string;
+              additions: string;
+              additionsTitle: string | null;
+              note: string | null;
+              lines: (DetailLine & { missing: boolean })[];
+            };
+          }>(`/api/admin/accounting/invoices/templates?id=${encodeURIComponent(templateId)}`);
+          setType(t.type);
+          if (t.party && !batch) setParty(t.party);
+          if (t.warehouseId && c.warehouses.some((w) => w.id === t.warehouseId)) setWarehouseId(t.warehouseId);
+          setInclVat(t.pricesIncludeVat);
+          setInvDiscount(t.invoiceDiscount === "0" ? "" : t.invoiceDiscount);
+          setAdditions(t.additions === "0" ? "" : t.additions);
+          setAdditionsTitle(t.additionsTitle ?? "");
+          setNote(t.note ?? "");
+          const ok = t.lines.filter((l) => !l.missing);
+          setLines(ok.map(fromDetail));
+          setFromTemplate({ id: t.id, name: t.name, missing: t.lines.length - ok.length });
         } else if (refId) {
           const r = await api<Detail>(`/api/admin/accounting/invoices/${refId}`);
           const rt = RETURN_OF[r.invoice.type];
@@ -249,7 +283,7 @@ export default function InvoiceEditor({
         setError(e instanceof Error ? e.message : "بارگذاری نشد");
       }
     })();
-  }, [id, refId, pick]);
+  }, [id, refId, pick, templateId, batch]);
 
   function fromDetail(l: DetailLine): Line {
     return {
@@ -433,6 +467,48 @@ export default function InvoiceEditor({
     [type, date, dueDate, validUntil, party, warehouseId, inclVat, invDiscount, additions, additionsTitle, note, returnReason, refInvoice, active, id, router, hasRef, batch, batchParties, salesSide],
   );
 
+  /** «ذخیره به‌عنوان قالب» — اقلام و تنظیم‌های همین فرم با یک نام (بی تاریخ، شماره و سریال) */
+  async function saveAsTemplate() {
+    const name = window.prompt("نام قالب (مثلاً «اجاره‌ی ماهانه» یا «سبد ثابت فروشگاه X»):", fromTemplate?.name ?? "");
+    if (!name?.trim()) return;
+    setError(null);
+    setNotice(null);
+    try {
+      // همان نام قالبی که فرم از آن پر شد = به‌روزرسانی همان قالب
+      const same = fromTemplate && name.trim() === fromTemplate.name;
+      const r = await api<{ id: string; name: string }>(same ? `/api/admin/accounting/invoices/templates/${fromTemplate.id}` : "/api/admin/accounting/invoices/templates", {
+        method: same ? "PUT" : "POST",
+        json: {
+          name: name.trim(),
+          type,
+          partyId: batch ? null : party?.id ?? null,
+          body: {
+            warehouseId: warehouseId || null,
+            pricesIncludeVat: inclVat,
+            invoiceDiscount: invDiscount || "0",
+            additions: additions || "0",
+            additionsTitle: additionsTitle || null,
+            note,
+            lines: active.map((l) => ({
+              productId: l.productId,
+              title: l.title,
+              qty: String(baseQty(l)),
+              packSize: l.packSize ?? null,
+              unitPrice: l.unitPrice || "0",
+              discount: l.discount || "0",
+              vatRateBp: pctToBp(l.vatPct),
+              accountId: l.accountId || null,
+            })),
+          },
+        },
+      });
+      setNotice(same ? `قالب «${name.trim()}» به‌روز شد؛ فاکتورهای مکرر بعدی با همین اقلام ساخته می‌شوند.` : `قالب «${r.name}» ذخیره شد. از دکمه‌ی «از قالب» یا صفحه‌ی «فاکتور مکرر» به کارش ببرید.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "قالب ذخیره نشد");
+    }
+  }
+  const templatable = (type === "SALES" || type === "PURCHASE" || type === "PROFORMA") && !hasRef;
+
   const canSubmit = cfg?.mode === "INTERNAL" && (batch ? batchParties.length > 0 : !!party) && active.length > 0 && !!calc.r && !busy;
   const issueRef = useRef(save);
   issueRef.current = save;
@@ -478,6 +554,7 @@ export default function InvoiceEditor({
       <PageHeader
         title={title}
         help={batch ? "accountingBatch" : "accountingInvoiceForm"}
+        actions={templatable && !id ? <TemplateMenu type={type} batch={batch} current={fromTemplate?.id} /> : undefined}
         back={{ href: salesSide ? `/admin/accounting/sales?type=${type}` : `/admin/accounting/purchases?type=${type}`, label: salesSide ? "فروش" : "خرید" }}
         desc={
           refInvoice
@@ -490,6 +567,12 @@ export default function InvoiceEditor({
         }
       />
 
+      {fromTemplate && (
+        <p className="text-xs rounded-xl bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-300 px-3 py-2 leading-6">
+          از قالب «{fromTemplate.name}» پر شد؛ تاریخ و {salesSide ? "خریدار" : "فروشنده"} را بررسی کنید و هر ردیف را لازم بود تغییر دهید.
+          {fromTemplate.missing > 0 && ` ${faNum(fromTemplate.missing)} کالای قالب دیگر پیدا نشد و نیامد.`}
+        </p>
+      )}
       {status === "ISSUED" && (
         <p className="text-xs rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 px-3 py-2 leading-6">
           این فاکتور صادر شده است. با ذخیره، موجودی انبار و حساب‌ها از روی مبالغ تازه دوباره ساخته می‌شوند و شماره عوض نمی‌شود.
@@ -785,6 +868,7 @@ export default function InvoiceEditor({
       </div>
 
       <ErrorText>{error}</ErrorText>
+      {notice && <p className="text-xs rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 px-3 py-2">{notice}</p>}
 
       {/* نوار ثابت پایین — جمع و ذخیره (بخش ۱۳.۳) */}
       <div className="sticky bottom-16 md:bottom-0 z-30 -mx-4 lg:-mx-6 bg-white/95 dark:bg-gray-900/95 backdrop-blur border-t border-gray-200 dark:border-white/10">
@@ -793,6 +877,12 @@ export default function InvoiceEditor({
             <p className="text-[10px] text-gray-400">جمع کل</p>
             <Money value={r?.total ?? null} className="text-base" />
           </div>
+          {templatable && active.length > 0 && !!calc.r && (
+            <button onClick={saveAsTemplate} disabled={busy} className={btn.soft} title="اقلام همین فرم برای دفعه‌های بعد و فاکتور مکرر">
+              <BookmarkPlus className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">ذخیره به‌عنوان قالب</span>
+            </button>
+          )}
           {status !== "ISSUED" && !batch && (
             <button onClick={() => save(false)} disabled={!canSubmit} className={btn.soft}>
               پیش‌نویس

@@ -83,6 +83,7 @@ export interface InvoiceData {
     note: string | null;
     returnReason?: string | null;
     voidReason: string | null;
+    sourceKey?: string | null;
     createdByName: string;
     createdAt: string;
     issuedAt: string | null;
@@ -148,6 +149,19 @@ export default function InvoiceDetail({ id }: { id: string }) {
       setError(e instanceof Error ? e.message : "انجام نشد");
     } finally {
       setBusy(false);
+    }
+  }
+
+  const [tplNotice, setTplNotice] = useState<string | null>(null);
+  async function saveTemplate() {
+    const name = window.prompt("نام قالب (مثلاً «اجاره‌ی ماهانه»):", "");
+    if (!name?.trim()) return;
+    setError(null);
+    try {
+      const r = await api<{ name: string }>("/api/admin/accounting/invoices/templates", { method: "POST", json: { name: name.trim(), fromInvoiceId: id } });
+      setTplNotice(`قالب «${r.name}» ساخته شد؛ در فاکتور تازه از «از قالب» یا در «فاکتور مکرر» به کار می‌رود.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "قالب ساخته نشد");
     }
   }
 
@@ -235,6 +249,11 @@ export default function InvoiceDetail({ id }: { id: string }) {
                 ✂️ تفکیک رنگ و سایز
               </Link>
             )}
+            {d.can.write && (inv.type === "SALES" || inv.type === "PURCHASE" || inv.type === "PROFORMA") && (
+              <button onClick={saveTemplate} className={btn.soft} title="اقلام همین فاکتور برای فاکتورهای بعدی و فاکتور مکرر">
+                📌 ذخیره به‌عنوان قالب
+              </button>
+            )}
             {d.can.write && inv.status !== "VOID" && inv.proformaState !== "CONVERTED" && (
               <Link href={`/admin/accounting/invoices/${id}/edit`} className={btn.soft}>
                 ✏️ ویرایش
@@ -255,6 +274,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
       />
 
       <ErrorText>{error}</ErrorText>
+      {tplNotice && <p className="text-xs rounded-xl bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 px-3 py-2">{tplNotice} <Link href="/admin/accounting/invoices/templates" className="font-bold underline">قالب‌ها</Link></p>}
 
       <Card className="p-4 grid gap-4 md:grid-cols-[1fr_auto]">
         <div className="space-y-2 min-w-0">
@@ -310,8 +330,13 @@ export default function InvoiceDetail({ id }: { id: string }) {
       </Card>
 
       {/* ارتباط‌ها */}
-      {(d.order || d.purchaseOrder || d.ref || d.returns.length > 0 || d.convertedTo || d.convertedFrom || d.voucher) && (
+      {(d.order || inv.sourceKey?.startsWith("recur:") || d.purchaseOrder || d.ref || d.returns.length > 0 || d.convertedTo || d.convertedFrom || d.voucher) && (
         <div className="flex flex-wrap gap-2 text-xs">
+          {inv.sourceKey?.startsWith("recur:") && (
+            <Link href={`/admin/accounting/invoices/recurring?open=${inv.sourceKey.split(":")[1]}`} className={btn.small}>
+              🔁 از فاکتور مکرر
+            </Link>
+          )}
           {d.purchaseOrder && (
             <Link href={`/admin/accounting/${d.purchaseOrder.kind === "SALES" ? "sales" : "purchases"}/orders/${d.purchaseOrder.id}`} className={btn.small}>
               📋 {d.purchaseOrder.kind === "SALES" ? "سفارش فروش" : "سفارش خرید"} {faNum(d.purchaseOrder.number)}

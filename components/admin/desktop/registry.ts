@@ -107,6 +107,8 @@ export const DESKTOP_CATEGORIES: DesktopCategory[] = [
     apps: [
       { href: "/admin/accounting", label: "خانه‌ی حسابداری", icon: fx("Ledger") },
       { href: "/admin/accounting/sales/orders", label: "سفارش فروش", icon: fx("Delivery truck"), keywords: "سفارش فروش عمده تحویل کالا کسر از انبار مشتری عمده تعهد" },
+      { href: "/admin/accounting/invoices/recurring", label: "فاکتور مکرر", icon: fx("Clockwise vertical arrows"), keywords: "فاکتور مکرر تکراری ماهانه اجاره اشتراک قرارداد خدمت دوره ای خودکار" },
+      { href: "/admin/accounting/invoices/templates", label: "قالب فاکتور", icon: fx("Pushpin"), keywords: "قالب فاکتور الگو فاکتور تکراری سبد ثابت ذخیره اقلام" },
       { href: "/admin/accounting/sales/returns", label: "مرجوعی", icon: fx("Right arrow curving left"), keywords: "مرجوعی برگشت از فروش پس دادن کالا تعویض مشتری موبایل خریدهای مشتری" },
       { href: "/admin/accounting/reports/returns", label: "گزارش مرجوعی‌ها", icon: fx("Chart decreasing"), keywords: "گزارش مرجوعی دلیل برگشت نرخ برگشت کالا مدل" },
       { href: "/admin/accounting/purchases", label: "خرید", icon: fx("Shopping cart"), keywords: "فاکتور خرید" },

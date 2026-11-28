@@ -122,6 +122,8 @@ export interface ListFilter {
   take?: number;
   /** فاکتورهای یک صدور گروهی (فاز ۱۰) */
   batchId?: string | null;
+  /** فاکتورهای یک فاکتور مکرر (webhesab-parity.md بخش ۳۵) */
+  recurId?: string | null;
 }
 
 export async function listInvoices(f: ListFilter) {
@@ -130,6 +132,7 @@ export async function listInvoices(f: ListFilter) {
   else if (f.status) where.status = f.status;
   if (f.partyId) where.partyId = f.partyId;
   if (f.batchId) where.batchId = f.batchId;
+  if (f.recurId) where.sourceKey = { startsWith: `recur:${f.recurId}:` };
   if (f.from || f.to) where.date = { ...(f.from ? { gte: f.from } : {}), ...(f.to ? { lte: f.to } : {}) };
   const term = f.q?.trim();
   if (term) {
@@ -159,6 +162,7 @@ export async function listInvoices(f: ListFilter) {
         paidTotal: true,
         refInvoiceId: true,
         batchId: true,
+        sourceKey: true,
         _count: { select: { lines: true } },
       },
     }),

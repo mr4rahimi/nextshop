@@ -17,7 +17,7 @@ import { faNum, formatAmount } from "@/lib/accounting/money";
 import { CHANNEL_LABELS, INVOICE_TYPE_LABELS, type InvoiceTypeKey } from "@/lib/accounting/invoices/calc";
 import { RangeBar, rangeFor, rangeQuery, type Range } from "../Statement";
 import { api, Badge, btn, Card, Chips, Empty, ErrorText, inputCls, Money, PageHeader } from "../ui";
-import { CheckSquare, ClipboardList, Plus, Printer, Users, Undo2 } from "lucide-react";
+import { CheckSquare, ClipboardList, Plus, Printer, Users, Undo2, Repeat } from "lucide-react";
 
 export interface InvoiceRow {
   id: string;
@@ -34,6 +34,7 @@ export interface InvoiceRow {
   total: string;
   refInvoiceId: string | null;
   batchId?: string | null;
+  sourceKey?: string | null;
   _count: { lines: number };
 }
 
@@ -82,7 +83,10 @@ export default function InvoicesList({ side }: { side: Side }) {
   const [range, setRange] = useState<Range>(() => rangeFor("year"));
   const [data, setData] = useState<{ items: InvoiceRow[]; summary: { count: number; total: string }; can: { sales: boolean; purchase: boolean } } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const batch = sp.get("batch");
+  const batchId = sp.get("batch");
+  /** فاکتورهای یک فاکتور مکرر (webhesab-parity.md بخش ۳۵) — همان نمای صدور گروهی */
+  const recur = sp.get("recur");
+  const batch = batchId || recur;
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const toggle = (id: string) =>
@@ -98,7 +102,8 @@ export default function InvoicesList({ side }: { side: Side }) {
   const load = useCallback(() => {
     const p = new URLSearchParams(batch ? {} : rangeQuery(range));
     p.set("side", side);
-    if (batch) p.set("batch", batch);
+    if (batchId) p.set("batch", batchId);
+    else if (recur) p.set("recur", recur);
     else p.set("type", type);
     if (status) p.set("status", status);
     if (q.trim()) p.set("q", q.trim());
@@ -108,7 +113,7 @@ export default function InvoicesList({ side }: { side: Side }) {
         setError(null);
       })
       .catch((e) => setError(e.message));
-  }, [side, type, status, q, range, batch]);
+  }, [side, type, status, q, range, batch, batchId, recur]);
 
   useEffect(() => {
     const h = setTimeout(load, q ? 250 : 0);
@@ -177,6 +182,12 @@ export default function InvoicesList({ side }: { side: Side }) {
                 مرجوعی
               </Link>
             )}
+            {canWrite && (type === "SALES" || type === "PURCHASE") && (
+              <Link href="/admin/accounting/invoices/recurring" className={btn.soft} title="اجاره، اشتراک و قرارداد: فاکتور هر ماه از روی قالب">
+                <Repeat className="h-4 w-4" aria-hidden />
+                مکرر
+              </Link>
+            )}
             {canWrite && !isReturn && (
               <Link href={`/admin/accounting/invoices/new?type=${type}&batch=1`} className={btn.soft} title="یک فاکتور برای چند مشتری">
                 <Users className="h-4 w-4" aria-hidden />
@@ -196,12 +207,17 @@ export default function InvoicesList({ side }: { side: Side }) {
       {batch && data && (
         <Card className="p-4 flex flex-wrap items-center gap-3 bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/20">
           <p className="flex-1 min-w-[12rem] text-sm font-bold text-emerald-700 dark:text-emerald-300">
-            ✓ {faNum(data.items.length)} فاکتور در یک صدور گروهی — جمع {formatAmount(data.summary.total)} تومان
+            {recur ? "🔁" : "✓"} {faNum(data.items.length)} فاکتور {recur ? "از این فاکتور مکرر" : "در یک صدور گروهی"} — جمع {formatAmount(data.summary.total)} تومان
           </p>
           <button onClick={() => printIds(data.items.map((i) => i.id))} className={btn.primary}>
             <Printer className="h-4 w-4" aria-hidden />
             چاپ همه
           </button>
+          {(recur || data.items.some((i) => i.sourceKey?.startsWith("recur:"))) && (
+            <Link href={`/admin/accounting/invoices/recurring${recur ? `?open=${recur}` : ""}`} className={btn.soft}>
+              فاکتور مکرر
+            </Link>
+          )}
           <Link href={side === "sales" ? "/admin/accounting/sales" : "/admin/accounting/purchases"} className={btn.soft}>
             همه‌ی فاکتورها
           </Link>

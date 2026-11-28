@@ -47,6 +47,18 @@ const REFS = [
     },
   },
   { key: "templateLines", label: "ردیف ورودی سریع", count: (db: Db, id: string) => db.accVoucherTemplateLine.count({ where: { partyId: id } }), move: (tx: Tx, a: string, b: string) => tx.accVoucherTemplateLine.updateMany({ where: { partyId: a }, data: { partyId: b } }) },
+  { key: "invoiceTemplates", label: "قالب فاکتور", count: (db: Db, id: string) => db.accInvoiceTemplate.count({ where: { partyId: id } }), move: (tx: Tx, a: string, b: string) => tx.accInvoiceTemplate.updateMany({ where: { partyId: a }, data: { partyId: b } }) },
+  {
+    key: "recurringParties",
+    label: "فاکتور مکرر",
+    count: (db: Db, id: string) => db.accRecurringParty.count({ where: { partyId: id } }),
+    move: async (tx: Tx, a: string, b: string) => {
+      // هر دو در یک فاکتور مکرر ← ردیف حذفی برداشته می‌شود (ضریب ماندنی می‌ماند)
+      const both = await tx.accRecurringParty.findMany({ where: { partyId: b }, select: { recurringId: true } });
+      await tx.accRecurringParty.deleteMany({ where: { partyId: a, recurringId: { in: both.map((x) => x.recurringId) } } });
+      return tx.accRecurringParty.updateMany({ where: { partyId: a }, data: { partyId: b } });
+    },
+  },
   {
     key: "attachments",
     label: "پیوست",

@@ -47,11 +47,13 @@ export async function monthDashboard(db: Db) {
   }
 
   // کارهای مانده
-  const [events, dueInvoices, negative, lowStock] = await Promise.all([
+  const [events, dueInvoices, negative, lowStock, recurring] = await Promise.all([
     db.accEvent.count({ where: { status: { in: ["BLOCKED", "FAILED"] } } }),
     db.accInvoice.findMany({ where: { type: "SALES", status: "ISSUED", dueDate: { lt: today } }, select: { id: true } }),
     db.accProductCost.count({ where: { qtyOnHand: { lt: 0 } } }),
     db.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*)::bigint AS n FROM "Product" WHERE "trackStock" = true AND "isActive" = true AND "stock" <= "lowStockThreshold"`,
+    // فاکتور مکرر موعدرسیده یا خطادار (webhesab-parity.md بخش ۳۵)
+    db.accRecurringInvoice.count({ where: { isActive: true, OR: [{ nextDate: { lte: today }, auto: false }, { lastError: { not: null } }] } }),
   ]);
   const open = await invoiceOpenAmounts(db, dueInvoices.map((i) => i.id));
   // اقساط فروش سررسیدگذشته (فاز ۱۰)
@@ -78,6 +80,7 @@ export async function monthDashboard(db: Db) {
       lowStock: Number(lowStock[0]?.n ?? 0n),
       installments: inst.length,
       installmentsDue: inst.reduce((s, r) => s + r.left, 0n),
+      recurring,
     },
   };
 }

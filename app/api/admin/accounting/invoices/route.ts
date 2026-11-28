@@ -38,6 +38,7 @@ export async function GET(req: Request) {
       q: url.searchParams.get("q"),
       partyId: url.searchParams.get("partyId"),
       batchId: url.searchParams.get("batch"),
+      recurId: url.searchParams.get("recur"),
       from,
       to,
       take: Math.min(Number(url.searchParams.get("take")) || 100, 300),

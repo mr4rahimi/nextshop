@@ -92,6 +92,8 @@ const TOPIC_PAGES: Record<string, string> = {
   accountingYearEnd: "/admin/accounting/settings?tab=years",
   accountingApprovals: "/admin/accounting/approvals",
   accountingPosClearing: "/admin/accounting/treasury/pos-clearing",
+  accountingInvoiceTemplates: "/admin/accounting/invoices/templates",
+  accountingRecurring: "/admin/accounting/invoices/recurring",
   accountingReturnsReport: "/admin/accounting/reports/returns",
   accountingPlaces: "/admin/accounting/inventory/places",
   accountingSerials: "/admin/accounting/inventory/serials",

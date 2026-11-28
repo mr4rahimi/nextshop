@@ -4248,6 +4248,8 @@ model AccParty {
   installmentPlans AccInstallmentPlan[]
   suppliedItems    AccItem[]
   giftCards        AccGiftCard[]
+  invoiceTemplates AccInvoiceTemplate[]
+  recurringParties AccRecurringParty[]
 
   @@index([mobile])
   @@index([name])
@@ -4396,6 +4398,83 @@ enum AccTemplateAmount {
 }
 
 /// ورودی سریع (سند الگو): با یک مبلغ پایه سند کامل ساخته می‌شود
+/// قالب فاکتور — docs/plans/webhesab-parity.md بخش ۳۵. اقلام و تنظیم‌های فرم برای فاکتور تازه و فاکتور مکرر
+model AccInvoiceTemplate {
+  id            String         @id @default(cuid())
+  name          String
+  /// SALES | PURCHASE | PROFORMA
+  type          AccInvoiceType
+  /// طرف حساب پیش‌فرض (اختیاری)
+  partyId       String?
+  /// شکل فرم: warehouseId، pricesIncludeVat، invoiceDiscount، additions، additionsTitle، note، lines[] (مبلغ‌ها رشته)
+  body          Json
+  /// جمع تقریبی برای فهرست
+  total         BigInt         @default(0)
+  lineCount     Int            @default(0)
+  createdById   String?
+  createdByName String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  party      AccParty?             @relation(fields: [partyId], references: [id], onDelete: SetNull)
+  recurrings AccRecurringInvoice[]
+
+  @@unique([type, name])
+}
+
+enum AccRecurUnit {
+  DAY
+  MONTH
+}
+
+/// فاکتور مکرر — هر N روز یا ماه شمسی از روی قالب برای چند طرف حساب (بخش ۳۵)
+model AccRecurringInvoice {
+  id            String       @id @default(cuid())
+  title         String
+  templateId    String
+  everyN        Int          @default(1)
+  unit          AccRecurUnit @default(MONTH)
+  startDate     DateTime     @db.Date
+  endDate       DateTime?    @db.Date
+  /// موعد بعدی؛ تهی = دوره‌ها تمام شده
+  nextDate      DateTime?    @db.Date
+  /// آخرین دوره‌ی صادرشده
+  lastDate      DateTime?    @db.Date
+  /// مهلت پرداخت (روز بعد از تاریخ فاکتور)
+  dueDays       Int?
+  /// true = صادر شود؛ false = پیش‌نویس برای بازبینی
+  issue         Boolean      @default(true)
+  /// خودکار با زمان‌بند؛ false = با دکمه‌ی «صدور موعدرسیده‌ها»
+  auto          Boolean      @default(false)
+  isActive      Boolean      @default(true)
+  runCount      Int          @default(0)
+  lastRunAt     DateTime?
+  lastError     String?
+  createdById   String?
+  createdByName String
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  template AccInvoiceTemplate  @relation(fields: [templateId], references: [id])
+  parties  AccRecurringParty[]
+
+  @@index([isActive, nextDate])
+}
+
+model AccRecurringParty {
+  recurringId String
+  partyId     String
+  /// ضریب تعداد اقلام قالب برای این شخص
+  factor      Int    @default(1)
+  seq         Int    @default(0)
+
+  recurring AccRecurringInvoice @relation(fields: [recurringId], references: [id], onDelete: Cascade)
+  party     AccParty            @relation(fields: [partyId], references: [id])
+
+  @@id([recurringId, partyId])
+  @@index([partyId])
+}
+
 model AccVoucherTemplate {
   id            String   @id @default(cuid())
   name          String   @unique
