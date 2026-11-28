@@ -4,12 +4,14 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { formatJalali, fromJalali, toJalali } from "@/lib/club/jalali";
 import { dayValue, todayKey } from "@/lib/accounting/dates";
 import { faNum } from "@/lib/accounting/money";
 import { INVOICE_TYPE_LABELS, type InvoiceTypeKey } from "@/lib/accounting/invoices/calc";
 import { Card, Chips, SectionTitle } from "../ui";
 import { Amt, downloadCsv, ReportFrame, Table, td, tdNum, th, thNum, useReport, type Cell } from "./kit";
+import VatSettlement from "./VatSettlement";
 
 interface Data {
   vatSales: string;
@@ -21,7 +23,7 @@ interface Data {
 
 const SEASONS = ["بهار", "تابستان", "پاییز", "زمستان"];
 
-/** فصل‌های امسال و فصل آخر پارسال */
+/** فصل‌های امسال و همه‌ی فصل‌های پارسال (تسویه‌ی دیرهنگام) */
 function seasonOptions() {
   const j = toJalali(todayKey());
   const cur = Math.floor((j.month - 1) / 3);
@@ -31,14 +33,15 @@ function seasonOptions() {
     const next = s === 3 ? fromJalali(y + 1, 1, 1)! : fromJalali(y, s * 3 + 4, 1)!;
     opts.push({ value: `${y}-${s}`, label: `${SEASONS[s]} ${faNum(y)}`, from: dayValue(from), to: dayValue(new Date(next.getTime() - 86_400_000)) });
   };
-  if (cur < 3) add(j.year - 1, 3);
+  for (let s = 0; s <= 3; s++) add(j.year - 1, s);
   for (let s = 0; s <= cur; s++) add(j.year, s);
   return opts.reverse();
 }
 
 export default function VatReport() {
   const options = useMemo(seasonOptions, []);
-  const [season, setSeason] = useState(options[0].value);
+  const asked = useSearchParams().get("season");
+  const [season, setSeason] = useState(options.some((o) => o.value === asked) ? asked! : options[0].value);
   const sel = options.find((o) => o.value === season)!;
   const { data, error, loading } = useReport<Data>("vat", { from: sel.from, to: sel.to });
 
@@ -61,6 +64,7 @@ export default function VatReport() {
       loading={loading}
       filters={<Chips value={season} onChange={setSeason} options={options.map((o) => ({ value: o.value, label: o.label }))} />}
     >
+      <VatSettlement jy={Number(season.split("-")[0])} season={Number(season.split("-")[1])} />
       {data && (
         <>
           <div className="grid grid-cols-3 gap-3">

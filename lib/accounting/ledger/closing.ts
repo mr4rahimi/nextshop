@@ -29,6 +29,7 @@ import { ensureFiscalYear } from "./fiscal-year";
 import { postVoucher, voidVoucher, type Actor, type LineInput } from "./post";
 import { NOT_CARRY } from "./balances";
 import { IN_TRANSIT } from "../inventory/docs";
+import { yearEndChecklist } from "./year-end";
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof prisma;
@@ -158,9 +159,13 @@ export async function closingPreview(db: Db, yearId: string) {
           },
         ];
 
+  // چک‌لیست تعدیل‌های پایان سال (بخش ۳۴.۷) — هشدار، نه مانع
+  const adjustments = year.status === "CLOSED" ? [] : await yearEndChecklist(db, year);
+
   return {
     year,
     profit,
+    adjustments,
     nextYear: next ? { id: next.id, title: next.title, status: next.status } : null,
     nextTitle: next?.title ?? String(jalaliYearOf(year.startDate) + 1),
     checks,

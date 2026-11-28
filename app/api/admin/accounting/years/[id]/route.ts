@@ -4,6 +4,7 @@ import { serialize } from "@/lib/serialize";
 import { can, requirePermission } from "@/lib/permissions";
 import { logActivity } from "@/lib/activity";
 import { closeYear, closingPreview, reopenYear } from "@/lib/accounting/ledger/closing";
+import { markYearEnd, runYearEnd } from "@/lib/accounting/ledger/year-end";
 import { AccError, accErrorResponse } from "@/lib/accounting/errors";
 import { actorOf, readJson } from "@/lib/accounting/api";
 import { faNum, formatAmount } from "@/lib/accounting/money";
@@ -34,13 +35,17 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   }
 }
 
-/** POST { action: "close" } | { action: "reopen", reason } */
+/**
+ * POST { action: "close" } | { action: "reopen", reason }
+ *      { action: "adjust", key, amount?, ratePct?, undo? }  ثبت خودکار یک ردیف چک‌لیست پایان سال (بخش ۳۴.۷)
+ *      { action: "mark", key, done, note? }                علامت دستی «انجام شد / لازم نیست»
+ */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const guard = await requirePermission("ACC_SETTINGS");
   if (!guard.ok) return NextResponse.json({ error: guard.error }, { status: guard.status });
   try {
     const { id } = await params;
-    const b = await readJson<{ action?: string; reason?: string }>(req);
+    const b = await readJson<{ action?: string; reason?: string; key?: string; amount?: unknown; ratePct?: unknown; undo?: boolean; done?: boolean; note?: unknown }>(req);
     const actor = actorOf(guard.access);
     if (b.action === "close") {
       const r = await closeYear(id, actor);
@@ -52,6 +57,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         summary: `بستن سال مالی ${faNum(r.year.title)} — ${r.profit >= 0n ? "سود" : "زیان"} ${formatAmount(r.profit < 0n ? -r.profit : r.profit)} تومان به سود انباشته؛ مانده‌ها به ${faNum(r.nextYear.title)} منتقل شد`,
       });
       return NextResponse.json(serialize({ ok: true, nextYearId: r.nextYear.id }));
+    }
+    if (b.action === "adjust") {
+      const x = b;
+      const message = await prisma.$transaction((tx) => runYearEnd(tx, id, String(x.key ?? ""), x, actor), { timeout: 120_000 });
+      await logActivity({ action: "UPDATE", entity: "OTHER", entityId: id, entityTitle: "تعدیل پایان سال", summary: `تعدیل پایان سال (${x.key}${x.undo ? " — برگرداندن" : ""}): ${message}` });
+      return NextResponse.json({ ok: true, message });
+    }
+    if (b.action === "mark") {
+      const x = b;
+      await prisma.$transaction((tx) => markYearEnd(tx, id, String(x.key ?? ""), x, actor));
+      return NextResponse.json({ ok: true });
     }
     if (b.action === "reopen") {
       const r = await reopenYear(id, String(b.reason ?? ""), actor);

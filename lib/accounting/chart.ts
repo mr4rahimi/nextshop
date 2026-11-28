@@ -63,6 +63,7 @@ export const DEFAULT_CHART: ChartRow[] = [
   ["3201", "مالیات بر ارزش افزوده‌ی فروش", S, "LIABILITY", "CREDIT", "NONE", "VAT_SALES"],
   ["3202", "مالیات تکلیفی پرداختنی (حقوق و اجاره)", S, "LIABILITY", "CREDIT", "NONE", "WITHHOLDING_TAX"],
   ["3203", "ذخیره‌ی مالیات عملکرد", S, "LIABILITY", "CREDIT", "NONE", "INCOME_TAX_PROVISION"],
+  ["3204", "ارزش افزوده‌ی قابل پرداخت به سازمان", S, "LIABILITY", "BOTH", "NONE", "VAT_PAYABLE"],
   ["33", "پیش‌دریافت‌ها", L, "LIABILITY", "CREDIT", "NONE", null],
   ["3301", "کیف پول مشتریان", S, "LIABILITY", "CREDIT", "PARTY", "WALLET_LIABILITY"],
   ["3302", "پیش‌دریافت فروش", S, "LIABILITY", "CREDIT", "PARTY", "CUSTOMER_ADVANCE"],
@@ -71,6 +72,7 @@ export const DEFAULT_CHART: ChartRow[] = [
   ["3305", "درآمد تحقق‌نیافته‌ی اقساط", S, "LIABILITY", "CREDIT", "NONE", "INSTALLMENT_DEFERRED"],
   ["34", "تسهیلات مالی", L, "LIABILITY", "CREDIT", "NONE", null],
   ["3401", "تسهیلات دریافتی", S, "LIABILITY", "CREDIT", "NONE", "LOAN_PAYABLE"],
+  ["3402", "سود تسهیلات پرداختنی", S, "LIABILITY", "CREDIT", "NONE", "LOAN_INTEREST_PAYABLE"],
 
   ["4", "بدهی‌های غیرجاری", G, "LIABILITY", "CREDIT", "NONE", null],
   ["41", "بدهی‌های بلندمدت", L, "LIABILITY", "CREDIT", "NONE", null],
@@ -126,6 +128,8 @@ export const DEFAULT_CHART: ChartRow[] = [
   ["8301", "کارمزد بانکی", S, "EXPENSE", "DEBIT", "NONE", "BANK_FEE"],
   ["8302", "کارمزد خرید اقساطی", S, "EXPENSE", "DEBIT", "NONE", "INSTALLMENT_EXPENSE"],
   ["8303", "سود و جریمه‌ی تسهیلات", S, "EXPENSE", "DEBIT", "NONE", "LOAN_INTEREST"],
+  ["84", "مالیات بر درآمد", L, "EXPENSE", "DEBIT", "NONE", null],
+  ["8401", "هزینه‌ی مالیات عملکرد", S, "EXPENSE", "DEBIT", "NONE", "INCOME_TAX_EXPENSE"],
 ];
 
 /**
@@ -133,6 +137,9 @@ export const DEFAULT_CHART: ChartRow[] = [
  * (worker روزانه و اولین کار با دارایی‌ها).
  */
 export const ASSET_CHART_CODES = ["1404", "2103", "2104", "2190", "22", "2201", "2202", "3103", "3104", "3202", "3203", "4", "41", "4101", "6206", "8209"];
+
+/** ردیف‌های ۲.۱۷۳.۰ (بخش ۳۴.۷) — تسویه‌ی ارزش افزوده و تعدیل‌های پایان سال؛ با `ensureChartRows` */
+export const YEAR_END_CHART_CODES = ["3204", "3402", "84", "8401"];
 
 /** کلیدهای سیستمی که کد به آن‌ها تکیه دارد — نبودشان یعنی سرفصل ناقص است */
 export const REQUIRED_KEYS = DEFAULT_CHART.map((r) => r[6]).filter((k): k is string => !!k);

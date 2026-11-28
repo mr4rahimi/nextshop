@@ -67,3 +67,38 @@ export function buildLoanSchedule(input: LoanScheduleInput): LoanScheduleRow[] {
   }
   return rows;
 }
+
+const DAY_MS = 86_400_000;
+
+/**
+ * سود معوق وام تا پایان روز `asOf` (استاندارد ۱۳ — بخش ۳۴.۷): هزینه‌ی تأمین مالی دوره‌ای است که
+ * گذشته، نه روز پرداخت قسط. قسطی که تا آن روز پرداخت شده سودش در دفتر هست و کنار می‌رود؛
+ * قسط سررسیدشده‌ی پرداخت‌نشده همه‌ی سودش؛ قسطی که دوره‌اش از `asOf` می‌گذرد به نسبت روزهای گذشته.
+ * دوره‌ی هر قسط = سررسید قبلی (یا تاریخ وام) تا سررسید خودش.
+ */
+export function accruedInterestAt(
+  loanDate: Date,
+  items: { seq: number; dueDate: Date; interest: bigint; paidAt: Date | null }[],
+  asOf: Date,
+): bigint {
+  const end = asOf.getTime() + DAY_MS;
+  let prev = loanDate.getTime();
+  let sum = 0n;
+  for (const it of [...items].sort((a, b) => a.seq - b.seq)) {
+    const from = prev;
+    const due = it.dueDate.getTime();
+    prev = due;
+    if (it.interest <= 0n) continue;
+    if (it.paidAt && it.paidAt.getTime() <= asOf.getTime()) continue;
+    if (due <= asOf.getTime()) {
+      sum += it.interest;
+      continue;
+    }
+    if (from >= end) continue;
+    const total = BigInt(Math.round((due - from) / DAY_MS));
+    const part = BigInt(Math.round((end - from) / DAY_MS));
+    if (total <= 0n) continue;
+    sum += (it.interest * (part < total ? part : total)) / total;
+  }
+  return sum;
+}

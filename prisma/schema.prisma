@@ -4117,6 +4117,8 @@ model AccFiscalYear {
   status       AccYearStatus @default(OPEN)
   closedAt     DateTime?
   closedByName String?
+  /// چک‌لیست تعدیل‌های پایان سال (بخش ۳۴.۷): { [کلید]: { done, note, by, at, ratePct? } } — علامت دستی «انجام شد / لازم نیست»
+  yearEndMarks Json?
   createdAt    DateTime      @default(now())
 
   vouchers AccVoucher[]
@@ -4308,6 +4310,8 @@ enum AccSource {
   INVENTORY_WRITEDOWN // کاهش ارزش موجودی: ارزیابی و برگشت ذخیره (بخش ۳۴.۴)
   FIXED_ASSET // دارایی ثابت: خرید، استهلاک ماهانه، فروش و اسقاط (بخش ۳۴.۵)
   PREPAID // پیش‌پرداخت هزینه (سهم ماهانه) و ودیعه (بخش ۳۴.۵)
+  VAT // تسویه‌ی فصلی ارزش افزوده و پرداخت به سازمان (بخش ۳۴.۷)
+  YEAR_END // تعدیل پایان سال: سود معوق وام و برگشتش، ذخیره‌ی مالیات عملکرد (بخش ۳۴.۷)
 }
 
 /// سند حسابداری. ⚠️ فقط از `lib/accounting/ledger/post.ts` نوشته می‌شود —
@@ -5295,6 +5299,51 @@ model AccDeposit {
   updatedAt         DateTime         @updatedAt
 
   @@index([status])
+}
+
+/// تسویه‌ی فصلی ارزش افزوده (بخش ۳۴.۷): مانده‌ی مالیات فروش و خرید تا پایان فصل ← «ارزش افزوده‌ی قابل پرداخت»
+model AccVatPeriod {
+  id            String   @id @default(cuid())
+  /// سال شمسی و فصل (۰ بهار … ۳ زمستان)
+  jy            Int
+  season        Int
+  fromDate      DateTime @db.Date
+  toDate        DateTime @db.Date
+  /// مانده‌ی بستانکار مالیات فروش و بدهکار مالیات خرید تا `toDate` که بسته شد (با جامانده‌های فصل‌های قبل)
+  vatSales      BigInt
+  vatPurchase   BigInt
+  /// فروش − خرید؛ مثبت = بدهی به سازمان، منفی = بستانکار از سازمان
+  net           BigInt
+  voucherId     String?  @unique
+  /// VOID = برگشت تسویه
+  status        String   @default("SETTLED")
+  voidReason    String?
+  note          String?
+  createdById   String?
+  createdByName String
+  createdAt     DateTime @default(now())
+
+  @@index([jy, season])
+  @@index([status, toDate])
+}
+
+/// پرداخت ارزش افزوده به سازمان امور مالیاتی (بخش ۳۴.۷)
+model AccVatPayment {
+  id            String   @id @default(cuid())
+  number        Int      @unique @default(autoincrement())
+  date          DateTime @db.Date
+  amount        BigInt
+  treasuryId    String
+  /// فصلی که این پرداخت برای آن است (فقط برای نمایش)
+  periodId      String?
+  voucherId     String?  @unique
+  status        String   @default("POSTED")
+  note          String?
+  createdById   String?
+  createdByName String
+  createdAt     DateTime @default(now())
+
+  @@index([status, date])
 }
 
 model AccProductCost {

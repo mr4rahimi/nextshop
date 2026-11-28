@@ -14,8 +14,9 @@ import { IN_TRANSIT } from "../inventory/docs";
 
 export async function vatReport(db: Db, range: DateRange) {
   const [sales, purchase] = await Promise.all([
-    balanceOf(db, { account: { systemKey: "VAT_SALES" }, ...dateWhere(range) }),
-    balanceOf(db, { account: { systemKey: "VAT_PURCHASE" }, ...dateWhere(range) }),
+    // سند تسویه‌ی فصل (بخش ۳۴.۷) گردش فصل را صفر نکند
+    balanceOf(db, { account: { systemKey: "VAT_SALES" }, ...dateWhere(range), AND: [NOT_CARRY, { voucher: { source: { not: "VAT" } } }] }),
+    balanceOf(db, { account: { systemKey: "VAT_PURCHASE" }, ...dateWhere(range), AND: [NOT_CARRY, { voucher: { source: { not: "VAT" } } }] }),
   ]);
   const dateF = range.from || range.to ? { date: { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) } } : {};
   const [invoices, expenses] = await Promise.all([
