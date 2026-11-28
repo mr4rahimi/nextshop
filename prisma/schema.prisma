@@ -4049,6 +4049,14 @@ model AccSettings {
   id                    String    @id @default("singleton")
   /// مهلت مرجوعی (روز) — فقط هشدار در مرجوعی؛ ۰ = خاموش (webhesab-parity.md بخش ۳۴.۱)
   returnWindowDays      Int       @default(0)
+  /// کنترل داخلی (webhesab-parity.md بخش ۳۴.۸): سند دستی و ورودی سریعِ کسی که «تأیید نفر دوم» ندارد به صف تأیید می‌رود
+  approveManualVouchers Boolean   @default(false)
+  /// ابطال سند، فاکتور و دریافت/پرداخت/هزینه‌ی کسی که «تأیید نفر دوم» ندارد به صف تأیید می‌رود
+  approveVoids          Boolean   @default(false)
+  /// سقف تخفیف دستی صندوقدار (صدم درصد از جمع قبل از تخفیف؛ ۰ = خاموش) — بالاتر، رمز مدیر صندوق
+  posDiscountCapBp      Int       @default(0)
+  /// «کارتخوان در راه» بعد از چند روز بی‌واریز دیرکرد حساب می‌شود
+  posClearingDays       Int       @default(2)
   /// از این لحظه اعتبار باشگاه بدهی است (`CLUB_LIABILITY`)؛ null = رفتار قدیمی (خرج ← تخفیفات فروش) — بخش ۳۴.۲
   clubLiabilitySince    DateTime?
   /// آخرین روز ماهی که سند شناسایی کارمزد اقساط برایش زده شد — بخش ۳۴.۳
@@ -4330,6 +4338,8 @@ model AccVoucher {
   totalDebit    BigInt
   voidReason    String?
   createdById   String?
+  /// سند دستی که از صف تأیید نفر دوم آمد (بخش ۳۴.۸)
+  approvedByName String?
   createdByName String
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
@@ -5346,6 +5356,43 @@ model AccVatPayment {
   @@index([status, date])
 }
 
+/// صف «تأیید نفر دوم» — webhesab-parity.md بخش ۳۴.۸. اجرا فقط با تأیید کسی جز درخواست‌دهنده
+model AccApproval {
+  id              String    @id @default(cuid())
+  number          Int       @unique @default(autoincrement())
+  /// VOUCHER سند دستی، TEMPLATE ورودی سریع، VOID_VOUCHER، REVERSE_VOUCHER، VOID_INVOICE، VOID_MONEY
+  kind            String
+  /// سند، فاکتور یا دریافت/پرداختی که درخواست درباره‌ی آن است
+  targetId        String?
+  /// خلاصه برای فهرست: «ابطال فاکتور فروش ۱۲ — علی»
+  title           String
+  amount          BigInt    @default(0)
+  /// ورودی کامل سند دستی/ورودی سریع؛ تاریخ معکوس
+  payload         Json?
+  reason          String?
+  /// PENDING، APPROVED، REJECTED، CANCELED
+  status          String    @default("PENDING")
+  requestedById   String?
+  requestedByName String
+  requestedAt     DateTime  @default(now())
+  decidedByName   String?
+  decidedAt       DateTime?
+  decisionNote    String?
+  /// سندی که با تأیید ساخته شد
+  resultId        String?
+
+  @@index([status, requestedAt])
+  @@index([kind, targetId])
+}
+
+/// رمز تأیید مدیر صندوق (بخش ۳۴.۸) — تخفیف بالای سقف؛ هر مدیر صندوق رمز خودش را می‌گذارد
+model AccPosApprover {
+  userId    String   @id
+  name      String
+  pinHash   String
+  updatedAt DateTime @updatedAt
+}
+
 model AccProductCost {
   productId  String   @id
   qtyOnHand  Int      @default(0)
@@ -5909,6 +5956,8 @@ model AccPosTicket {
   voidRequestReason String?
   /// یادداشت رد آخرین درخواست
   voidRejectNote  String?
+  /// مدیر صندوقی که تخفیف بالای سقف را با رمز تأیید کرد (بخش ۳۴.۸)
+  discountApprovedByName String?
   /// مانده‌ی نسیه روی حساب مشتری
   credit          BigInt           @default(0)
   /// پولی که مشتری داد و باقی‌اش (فقط برای چاپ رسید)

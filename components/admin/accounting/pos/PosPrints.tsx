@@ -24,6 +24,7 @@ interface TicketData {
     createdAt: string;
     sellerName: string | null;
     cashierName: string;
+    discountApprovedByName?: string | null;
     partyName: string;
     cash: string;
     card: string;
@@ -200,6 +201,7 @@ export function TicketPrint({ id }: { id: string }) {
           {d.terminal.showStaff && (
             <p>
               {t.sellerName ? `فروشنده: ${t.sellerName} · ` : ""}صندوقدار: {t.cashierName}
+              {t.discountApprovedByName ? ` · تأیید تخفیف: ${t.discountApprovedByName}` : ""}
             </p>
           )}
           {t.partyName !== "مشتری حضوری" && <p>مشتری: {t.partyName}</p>}

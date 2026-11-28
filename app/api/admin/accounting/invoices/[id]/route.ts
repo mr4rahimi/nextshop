@@ -11,6 +11,7 @@ import { actorOf, readJson } from "@/lib/accounting/api";
 import { parseDay, todayKey } from "@/lib/accounting/dates";
 import { faNum } from "@/lib/accounting/money";
 import { requestVoid, ticketOfInvoice, voidTicket } from "@/lib/accounting/pos/void";
+import { needsApproval, pendingFor, requestVoidInvoice } from "@/lib/accounting/approvals";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -62,6 +63,7 @@ export async function GET(req: Request, { params }: Params) {
         ...d,
         print,
         posTicket,
+        pendingApproval: await pendingFor(prisma, d.invoice.id),
         can: { write, voucher: can(guard.access, "ACC_VOUCHER"), pay: can(guard.access, "ACC_TREASURY"), posVoid: can(guard.access, "ACC_POS_MANAGE") },
       }),
     );
@@ -154,6 +156,11 @@ export async function POST(req: Request, { params }: Params) {
         await prisma.$transaction((tx) => requestVoid(tx, pt.id, reason, actor));
         await logActivity({ action: "UPDATE", entity: "OTHER", entityId: pt.id, entityTitle: `رسید صندوق ${pt.number}`, summary: `درخواست ابطال رسید صندوق ${faNum(pt.number)} از ${label} ${faNum(cur.number ?? 0)}: ${reason}` });
         return NextResponse.json({ ok: true, posRequested: true });
+      }
+      if (await needsApproval(prisma, guard.access, "VOID_INVOICE")) {
+        const a = await prisma.$transaction((tx) => requestVoidInvoice(tx, id, reason, actor), { timeout: 60_000 });
+        await logActivity({ action: "CREATE", entity: "OTHER", entityId: a.id, entityTitle: `درخواست تأیید ${a.number}`, summary: a.title });
+        return NextResponse.json(serialize({ ok: true, pending: { id: a.id, number: a.number } }));
       }
       await prisma.$transaction((tx) => voidInvoice(tx, id, reason, actor), { timeout: 60_000 });
       await logActivity({ action: "UPDATE", entity: "OTHER", entityId: id, entityTitle: `${label} ${cur.number ?? ""}`, summary: `ابطال ${label} ${faNum(cur.number ?? 0)} — ${cur.partyName}: ${reason}` });

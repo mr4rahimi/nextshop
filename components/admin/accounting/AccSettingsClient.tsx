@@ -25,6 +25,10 @@ interface Settings {
   vatEnabled: boolean;
   serialRequired: boolean;
   returnWindowDays: number;
+  approveManualVouchers: boolean;
+  approveVoids: boolean;
+  posDiscountCapBp: number;
+  posClearingDays: number;
   lockDate: string | null;
   currentYearId: string | null;
   sellerName: string | null;
@@ -231,6 +235,57 @@ export default function AccSettingsClient() {
             </Field>
             {!ro && (
               <button onClick={() => save({ returnWindowDays: s.returnWindowDays })} disabled={busy} className={btn.primary}>
+                ذخیره
+              </button>
+            )}
+          </Card>
+          <Card className="p-4 space-y-4 md:col-span-2">
+            <SectionTitle title="کنترل داخلی" help="accountingApprovals" />
+            <p className="text-xs text-gray-500 leading-6">
+              برای وقتی چند نفر با حسابداری کار می‌کنند. کسی که مجوز «تأیید نفر دوم» دارد (در نقش‌ها) مستقیم کار می‌کند؛ بقیه درخواست می‌فرستند و در «در انتظار تأیید» نفر دیگری تأیید یا رد می‌کند.
+            </p>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={!!s.approveManualVouchers} onChange={(e) => set("approveManualVouchers", e.target.checked)} disabled={ro} />
+              <span>
+                سند دستی و ورودی سریع با تأیید نفر دوم
+                <span className="block text-[11px] text-gray-400 leading-5">سند تا تأیید نشود در هیچ مانده و گزارشی نیست؛ بعد از تأیید با نام ثبت‌کننده و تأییدکننده ثبت می‌شود.</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={!!s.approveVoids} onChange={(e) => set("approveVoids", e.target.checked)} disabled={ro} />
+              <span>
+                ابطال سند، فاکتور و دریافت/پرداخت/هزینه با تأیید نفر دوم
+                <span className="block text-[11px] text-gray-400 leading-5">ابطال رسید صندوق مثل قبل با مدیر صندوق است.</span>
+              </span>
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="سقف تخفیف دستی صندوقدار (درصد)" hint="۰ = خاموش. تخفیف ردیف و فاکتور که صندوقدار می‌دهد، از جمع پیش از تخفیف؛ بیشتر از این، رمز تأیید مدیر صندوق می‌خواهد. کد تخفیف، تخفیف کارت اشتراک و گرد کردن حساب نمی‌شوند.">
+                <input
+                  value={s.posDiscountCapBp ? String(s.posDiscountCapBp / 100) : "0"}
+                  onChange={(e) => set("posDiscountCapBp", Math.round(Number(e.target.value.replace(/[۰-۹]/g, (c) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(c))).replace(/[^\d.]/g, "")) * 100) || 0)}
+                  inputMode="decimal"
+                  dir="ltr"
+                  className={`${inputCls} !w-32 text-left`}
+                  disabled={ro}
+                />
+              </Field>
+              <Field label="مهلت واریز کارتخوان (روز)" hint="فروش کارتی که بعد از این مدت به بانک نرسیده، در «تطبیق کارتخوان» قرمز می‌شود.">
+                <input
+                  value={String(s.posClearingDays ?? 2)}
+                  onChange={(e) => set("posClearingDays", Number(e.target.value.replace(/[۰-۹]/g, (c) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(c))).replace(/\D/g, "")) || 0)}
+                  inputMode="numeric"
+                  dir="ltr"
+                  className={`${inputCls} !w-32 text-left`}
+                  disabled={ro}
+                />
+              </Field>
+            </div>
+            {!ro && (
+              <button
+                onClick={() => save({ approveManualVouchers: !!s.approveManualVouchers, approveVoids: !!s.approveVoids, posDiscountCapBp: s.posDiscountCapBp ?? 0, posClearingDays: s.posClearingDays })}
+                disabled={busy}
+                className={btn.primary}
+              >
                 ذخیره
               </button>
             )}

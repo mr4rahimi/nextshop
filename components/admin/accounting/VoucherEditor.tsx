@@ -76,7 +76,7 @@ export default function VoucherEditor() {
     setBusy(true);
     setError(null);
     try {
-      const d = await api<{ voucher: { id: string } }>("/api/admin/accounting/vouchers", {
+      const d = await api<{ voucher?: { id: string }; pending?: { number: number } }>("/api/admin/accounting/vouchers", {
         method: "POST",
         json: {
           date,
@@ -91,7 +91,9 @@ export default function VoucherEditor() {
           })),
         },
       });
-      router.push(`/admin/accounting/vouchers/${d.voucher.id}`);
+      // کنترل داخلی: سند به صف تأیید نفر دوم رفت
+      if (d.pending) router.push(`/admin/accounting/approvals?sent=${d.pending.number}`);
+      else router.push(`/admin/accounting/vouchers/${d.voucher!.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "ثبت نشد");
       setBusy(false);

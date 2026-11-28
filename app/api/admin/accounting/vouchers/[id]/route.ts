@@ -6,6 +6,7 @@ import { logActivity } from "@/lib/activity";
 import { reverseVoucher, voidVoucher } from "@/lib/accounting/ledger/post";
 import { AccError, accErrorResponse } from "@/lib/accounting/errors";
 import { actorOf, readJson, requireDay } from "@/lib/accounting/api";
+import { needsApproval, pendingFor, requestReverseVoucher, requestVoidVoucher } from "@/lib/accounting/approvals";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,11 +30,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     },
   });
   if (!v) return NextResponse.json({ error: "سند پیدا نشد" }, { status: 404 });
-  const [reversedBy, reversalOf] = await Promise.all([
+  const [reversedBy, reversalOf, pendingApproval] = await Promise.all([
     prisma.accVoucher.findFirst({ where: { reversalOfId: id }, select: { id: true, number: true } }),
     v.reversalOfId ? prisma.accVoucher.findUnique({ where: { id: v.reversalOfId }, select: { id: true, number: true } }) : null,
+    pendingFor(prisma, id),
   ]);
-  return NextResponse.json(serialize({ voucher: v, reversedBy, reversalOf, can: { manage: can(guard.access, "ACC_VOUCHER") } }));
+  return NextResponse.json(serialize({ voucher: v, reversedBy, reversalOf, pendingApproval, can: { manage: can(guard.access, "ACC_VOUCHER") } }));
 }
 
 /** POST { action: "void", reason } | { action: "reverse", date } */
@@ -44,6 +46,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const { id } = await params;
     const b = await readJson<{ action?: string; reason?: string; date?: string }>(req);
     const actor = actorOf(guard.access);
+    if (b.action === "void" && (await needsApproval(prisma, guard.access, "VOID_VOUCHER"))) {
+      const a = await prisma.$transaction((tx) => requestVoidVoucher(tx, id, String(b.reason ?? ""), actor));
+      await logActivity({ action: "CREATE", entity: "OTHER", entityId: a.id, entityTitle: `درخواست تأیید ${a.number}`, summary: a.title });
+      return NextResponse.json(serialize({ ok: true, pending: { id: a.id, number: a.number } }));
+    }
+    if (b.action === "reverse" && (await needsApproval(prisma, guard.access, "REVERSE_VOUCHER"))) {
+      const a = await prisma.$transaction((tx) => requestReverseVoucher(tx, id, requireDay(b.date), actor));
+      await logActivity({ action: "CREATE", entity: "OTHER", entityId: a.id, entityTitle: `درخواست تأیید ${a.number}`, summary: a.title });
+      return NextResponse.json(serialize({ ok: true, pending: { id: a.id, number: a.number } }));
+    }
     if (b.action === "void") {
       const v = await prisma.$transaction((tx) => voidVoucher(tx, id, String(b.reason ?? ""), actor));
       await logActivity({ action: "UPDATE", entity: "OTHER", entityId: id, entityTitle: `سند حسابداری ${v.number}`, summary: `ابطال سند ${v.number}: ${b.reason}` });

@@ -6,6 +6,7 @@
  */
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { dayValue, todayKey } from "@/lib/accounting/dates";
 import { faNum, formatAmount } from "@/lib/accounting/money";
@@ -33,6 +34,7 @@ export default function TemplateRun({ id }: { id: string }) {
   const [description, setDescription] = useState("");
   const [state, setState] = useState<Record<string, LineState>>({});
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ id: string; number: number } | null>(null);
 
@@ -76,7 +78,7 @@ export default function TemplateRun({ id }: { id: string }) {
     setError(null);
     setDone(null);
     try {
-      const d = await api<{ voucher: { id: string; number: number } }>(`/api/admin/accounting/vouchers/templates/${id}/run`, {
+      const d = await api<{ voucher?: { id: string; number: number }; pending?: { number: number } }>(`/api/admin/accounting/vouchers/templates/${id}/run`, {
         method: "POST",
         json: {
           date,
@@ -86,7 +88,11 @@ export default function TemplateRun({ id }: { id: string }) {
           lines: t.lines.map((l) => ({ id: l.id, amount: state[l.id]?.amount || "0", partyId: state[l.id]?.party?.id ?? null, treasuryId: state[l.id]?.treasuryId || null })),
         },
       });
-      setDone(d.voucher);
+      if (d.pending) {
+        router.push(`/admin/accounting/approvals?sent=${d.pending.number}`);
+        return;
+      }
+      setDone(d.voucher!);
       setBase(t.baseAmount === "0" ? "" : t.baseAmount);
       setState((s) => Object.fromEntries(Object.entries(s).map(([key, v]) => [key, { ...v, amount: "" }])));
     } catch (e) {

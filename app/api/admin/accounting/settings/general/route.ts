@@ -68,6 +68,20 @@ export async function PATCH(req: Request) {
       if (!Number.isInteger(v) || v < 0 || v > 365) throw new AccError("مهلت مرجوعی باید بین ۰ تا ۳۶۵ روز باشد");
       data.returnWindowDays = v;
     }
+    // کنترل داخلی (webhesab-parity.md بخش ۳۴.۸)
+    if ("approveManualVouchers" in body) data.approveManualVouchers = !!body.approveManualVouchers;
+    if ("approveVoids" in body) data.approveVoids = !!body.approveVoids;
+    const digits = (v: unknown) => String(v ?? "0").replace(/[۰-۹]/g, (c) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(c))).replace("٫", ".");
+    if ("posDiscountCapBp" in body) {
+      const v = Number(digits(body.posDiscountCapBp) || 0);
+      if (!Number.isInteger(v) || v < 0 || v > 10000) throw new AccError("سقف تخفیف باید بین ۰ تا ۱۰۰ درصد باشد");
+      data.posDiscountCapBp = v;
+    }
+    if ("posClearingDays" in body) {
+      const v = Number(digits(body.posClearingDays) || 0);
+      if (!Number.isInteger(v) || v < 1 || v > 30) throw new AccError("مهلت واریز کارتخوان باید بین ۱ تا ۳۰ روز باشد");
+      data.posClearingDays = v;
+    }
     if ("currentYearId" in body) {
       const y = await prisma.accFiscalYear.findUnique({ where: { id: String(body.currentYearId) } });
       if (!y) throw new AccError("سال مالی پیدا نشد");
@@ -91,6 +105,16 @@ export async function PATCH(req: Request) {
 
     await prisma.accSettings.update({ where: { id: "singleton" }, data });
 
+    if ("approveManualVouchers" in body || "approveVoids" in body || "posDiscountCapBp" in body) {
+      const after = await getAccSettings();
+      await logActivity({
+        action: "UPDATE",
+        entity: "SETTINGS",
+        entityId: "accounting",
+        entityTitle: "کنترل داخلی",
+        summary: `کنترل داخلی: تأیید سند دستی ${after.approveManualVouchers ? "روشن" : "خاموش"}، تأیید ابطال ${after.approveVoids ? "روشن" : "خاموش"}، سقف تخفیف صندوق ${after.posDiscountCapBp ? `${after.posDiscountCapBp / 100}٪` : "خاموش"}`,
+      });
+    }
     if ("lockDate" in body && (before.lockDate?.getTime() ?? null) !== ((data.lockDate as Date | null)?.getTime() ?? null)) {
       await logActivity({
         action: "UPDATE",

@@ -2,6 +2,7 @@
 
 /** نمایش سند — ابطال و معکوس فقط برای سند دستی */
 
+import PendingApproval, { type PendingInfo } from "./PendingApproval";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { formatJalali } from "@/lib/club/jalali";
@@ -23,6 +24,7 @@ interface Line {
   treasury: { id: string; code: number; name: string } | null;
 }
 interface Data {
+  pendingApproval?: PendingInfo | null;
   voucher: {
     id: string;
     number: number;
@@ -34,6 +36,7 @@ interface Data {
     totalDebit: string;
     voidReason: string | null;
     createdByName: string;
+    approvedByName?: string | null;
     createdAt: string;
     year: { title: string };
     lines: Line[];
@@ -50,6 +53,7 @@ export default function VoucherDetailClient({ id }: { id: string }) {
   const [reason, setReason] = useState("");
   const [date, setDate] = useState(dayValue(todayKey()));
   const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<number | null>(null);
 
   const load = useCallback(() => {
     api<Data>(`/api/admin/accounting/vouchers/${id}`)
@@ -65,11 +69,12 @@ export default function VoucherDetailClient({ id }: { id: string }) {
     setBusy(true);
     setError(null);
     try {
-      const d = await api<{ id?: string }>(`/api/admin/accounting/vouchers/${id}`, {
+      const d = await api<{ id?: string; pending?: { number: number } }>(`/api/admin/accounting/vouchers/${id}`, {
         method: "POST",
         json: action === "void" ? { action, reason } : { action, date },
       });
       setAction(null);
+      if (d.pending) setSent(d.pending.number);
       if (d.id) window.location.href = `/admin/accounting/vouchers/${d.id}`;
       else load();
     } catch (e) {
@@ -106,6 +111,7 @@ export default function VoucherDetailClient({ id }: { id: string }) {
         }
       />
 
+      <PendingApproval p={data.pendingApproval} sent={data.pendingApproval ? null : sent} />
       <Card className="p-4 space-y-2">
         <div className="flex flex-wrap gap-1.5">
           <Badge tone={manual ? "amber" : "blue"}>{SOURCE_LABELS[v.source] ?? v.source}</Badge>
@@ -153,6 +159,7 @@ export default function VoucherDetailClient({ id }: { id: string }) {
         <p className="text-sm font-bold text-gray-900 dark:text-white">{v.description}</p>
         <p className="text-xs text-gray-500">
           تاریخ سند {formatJalali(new Date(v.date))} · ثبت: {v.createdByName}، {formatJalali(new Date(v.createdAt))}
+          {v.approvedByName && ` · تأیید نفر دوم: ${v.approvedByName}`}
         </p>
         {v.voidReason && <p className="text-xs text-red-600">دلیل ابطال: {v.voidReason}</p>}
         {data.reversedBy && (

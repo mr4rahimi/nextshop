@@ -151,6 +151,11 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     label: "حسابداری",
     items: [
       { key: "ACC_VIEW", label: "دیدن حسابداری: مانده‌ها، اشخاص، صندوق و بانک، رویدادها" },
+      {
+        key: "ACC_APPROVE",
+        label: "تأیید نفر دوم: سند دستی و ابطال‌ها",
+        hint: "وقتی کنترل داخلی روشن است، سند دستی و ابطالِ بقیه منتظر تأیید این نفر می‌ماند؛ کسی درخواست خودش را تأیید نمی‌کند",
+      },
       { key: "ACC_PARTY_MANAGE", label: "افزودن و ویرایش اشخاص حسابداری" },
       {
         key: "ACC_VOUCHER",
@@ -353,6 +358,20 @@ export interface StaffAccess {
 export async function getStaffAccess(): Promise<StaffAccess | null> {
   const user = await getAuthUser();
   if (!user) return null;
+  return accessOfUser(user);
+}
+
+/** دسترسی یک کاربر مشخص (نه کاربر همین درخواست) — مثلاً مدیر صندوقی که رمز تأیید زد (بخش ۳۴.۸) */
+export async function staffAccessOf(userId: string): Promise<StaffAccess | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, phone: true, firstName: true, lastName: true, email: true, avatarUrl: true, role: true, isActive: true, staffRoleId: true },
+  });
+  if (!user || !user.isActive) return null;
+  return accessOfUser(user);
+}
+
+async function accessOfUser(user: NonNullable<Awaited<ReturnType<typeof getAuthUser>>>): Promise<StaffAccess | null> {
   if (user.role !== "ADMIN" && user.role !== "SELLER") return null;
 
   const name =

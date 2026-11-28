@@ -5,6 +5,7 @@
  * و کارها: صدور، ویرایش، ابطال، برگشت، تبدیل پیش‌فاکتور، چاپ.
  */
 
+import PendingApproval, { type PendingInfo } from "../PendingApproval";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -98,6 +99,7 @@ export interface InvoiceData {
   profit: { cost: string; gross: string } | null;
   settlement: { allocations: { id: string; kind: "RECEIPT" | "PAYMENT"; number: number; date: string; amount: string }[]; returned: string; fee: string; open: string };
   can: { write: boolean; voucher: boolean; pay: boolean; posVoid?: boolean };
+  pendingApproval?: PendingInfo | null;
   /** رسید صندوقی که این فاکتور را ساخت — ابطال از مسیر رسید */
   posTicket?: {
     id: string;
@@ -136,8 +138,9 @@ export default function InvoiceDetail({ id }: { id: string }) {
     setError(null);
     setNotice(null);
     try {
-      const r = await api<{ id?: string; posRequested?: boolean; posVoided?: boolean }>(`/api/admin/accounting/invoices/${id}`, { method: "POST", json: { action, ...extra } });
+      const r = await api<{ id?: string; posRequested?: boolean; posVoided?: boolean; pending?: { number: number } }>(`/api/admin/accounting/invoices/${id}`, { method: "POST", json: { action, ...extra } });
       if (r.posRequested) setNotice("درخواست ابطال برای مدیر صندوق فرستاده شد؛ بعد از تأیید، فاکتور و دریافت و موجودی با هم برمی‌گردند.");
+      if (r.pending) setNotice(`درخواست ابطال (${faNum(r.pending.number)}) برای تأیید نفر دوم فرستاده شد؛ تا تأیید نشود فاکتور سر جایش است.`);
       if (r.posVoided) setNotice("رسید صندوق باطل شد: فاکتور، دریافت/پس دادن، موجودی و کارت اشتراک برگشت.");
       if (action === "convert" && r.id) router.push(`/admin/accounting/invoices/${r.id}`);
       else load();
@@ -294,6 +297,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
               {d.posTicket.voidRejectNote && !d.posTicket.voidRequestedAt && <span className="mr-1 text-red-600">— درخواست قبلی رد شد: {d.posTicket.voidRejectNote}</span>}
             </p>
           )}
+          <PendingApproval p={d.pendingApproval} />
           {notice && <p className="rounded-lg bg-emerald-50 px-2 py-1.5 text-xs font-bold text-emerald-700 dark:bg-emerald-500/10">{notice}</p>}
           {inv.returnReason && <p className="text-xs font-bold text-rose-700 bg-rose-50 dark:bg-rose-500/10 rounded-lg px-2 py-1.5">دلیل مرجوعی: {inv.returnReason}</p>}
           {inv.note && <p className="text-xs text-gray-600 dark:text-gray-300 bg-gray-50 dark:bg-white/5 rounded-lg px-2 py-1.5 whitespace-pre-line">{inv.note}</p>}

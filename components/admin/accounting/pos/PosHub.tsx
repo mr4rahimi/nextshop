@@ -90,6 +90,7 @@ export default function PosHub() {
       />
       {error && <ErrorText>{error}</ErrorText>}
       {manage && <VoidRequests />}
+      {manage && <ApproverPin />}
       {d && (manage || canReport) && (
         <Chips
           value={tab}
@@ -806,6 +807,79 @@ function VoidRequests() {
           );
         })}
       </div>
+    </Card>
+  );
+}
+
+/** رمز تأیید مدیر برای تخفیف بالای سقف صندوقدار (webhesab-parity.md بخش ۳۴.۸) — فقط وقتی سقف روشن است */
+function ApproverPin() {
+  const [st, setSt] = useState<{ hasPin: boolean; updatedAt: string | null; capBp: number } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState("");
+  const [pin2, setPin2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api<{ hasPin: boolean; updatedAt: string | null; capBp: number }>("/api/admin/accounting/pos/approver")
+      .then(setSt)
+      .catch(() => setSt(null));
+  }, []);
+  useEffect(load, [load]);
+  if (!st || (!st.capBp && !st.hasPin)) return null;
+  async function save(value: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/api/admin/accounting/pos/approver", { method: "POST", json: { pin: value } });
+      setOpen(false);
+      setPin("");
+      setPin2("");
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "انجام نشد");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="flex flex-wrap items-center gap-3 p-4">
+      <Lock className="h-5 w-5 text-blue-600" aria-hidden />
+      <div className="min-w-[12rem] flex-1">
+        <p className="text-sm font-black">رمز تأیید من</p>
+        <p className="text-xs leading-6 text-gray-500">
+          {st.capBp ? `تخفیف دستی صندوقدار بیش از ${faNum(st.capBp / 100)}٪ با انتخاب نام شما و این رمز تأیید می‌شود.` : "سقف تخفیف صندوقدار خاموش است."}{" "}
+          {st.hasPin ? `رمز گذاشته‌اید${st.updatedAt ? ` (${formatJalali(new Date(st.updatedAt))})` : ""}.` : "هنوز رمز نگذاشته‌اید."}
+        </p>
+      </div>
+      <button onClick={() => setOpen(true)} className={btn.small}>
+        {st.hasPin ? "عوض کردن رمز" : "گذاشتن رمز"}
+      </button>
+      {st.hasPin && (
+        <button disabled={busy} onClick={() => window.confirm("رمز تأیید شما برداشته شود؟") && save("")} className={btn.small}>
+          برداشتن
+        </button>
+      )}
+      <Sheet
+        open={open}
+        onClose={() => setOpen(false)}
+        title="رمز تأیید صندوق"
+        footer={
+          <button disabled={busy || !pin || pin !== pin2} onClick={() => save(pin)} className={`${btn.primary} w-full`}>
+            {busy ? "…" : "ذخیره"}
+          </button>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm leading-7 text-gray-600 dark:text-gray-300">۴ تا ۸ رقم، جدا از رمز ورود. آن را به صندوقدار نگویید؛ هر تأیید با نام شما روی رسید می‌ماند.</p>
+          <ErrorText>{error}</ErrorText>
+          <Field label="رمز">
+            <input type="password" inputMode="numeric" autoComplete="new-password" value={pin} onChange={(e) => setPin(e.target.value.replace(/[^0-9۰-۹]/g, "").slice(0, 8))} dir="ltr" className={inputCls} />
+          </Field>
+          <Field label="تکرار رمز" hint={pin2 && pin !== pin2 ? "یکی نیست" : undefined}>
+            <input type="password" inputMode="numeric" autoComplete="new-password" value={pin2} onChange={(e) => setPin2(e.target.value.replace(/[^0-9۰-۹]/g, "").slice(0, 8))} dir="ltr" className={inputCls} />
+          </Field>
+        </div>
+      </Sheet>
     </Card>
   );
 }

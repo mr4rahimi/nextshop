@@ -90,6 +90,8 @@ const TOPIC_PAGES: Record<string, string> = {
   accountingCashFlow: "/admin/accounting/reports/cashflow",
   accountingVatSettlement: "/admin/accounting/reports/vat",
   accountingYearEnd: "/admin/accounting/settings?tab=years",
+  accountingApprovals: "/admin/accounting/approvals",
+  accountingPosClearing: "/admin/accounting/treasury/pos-clearing",
   accountingReturnsReport: "/admin/accounting/reports/returns",
   accountingPlaces: "/admin/accounting/inventory/places",
   accountingSerials: "/admin/accounting/inventory/serials",

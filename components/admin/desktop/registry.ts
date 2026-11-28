@@ -123,6 +123,8 @@ export const DESKTOP_CATEGORIES: DesktopCategory[] = [
       { href: "/admin/accounting/parties/duplicates", label: "اشخاص تکراری", icon: fx("People hugging"), keywords: "ادغام شخص تکراری مشتری تکراری انتقال تراکنش تفصیل" },
       { href: "/admin/accounting/treasury", label: "صندوق و بانک", icon: fx("Bank") },
       { href: "/admin/accounting/treasury/reconcile", label: "تطبیق بانک", icon: fx("Bank"), keywords: "تطبیق حساب بانک مغایرت صورت حساب مغایرت گیری" },
+      { href: "/admin/accounting/treasury/pos-clearing", label: "تطبیق کارتخوان", icon: fx("Atm sign"), keywords: "کارتخوان در راه تسویه پوز شاپرک واریز بانک کارمزد پوز تطبیق روزانه" },
+      { href: "/admin/accounting/approvals", label: "در انتظار تأیید", icon: fx("Thumbs up"), keywords: "تأیید نفر دوم کنترل داخلی تایید سند دستی ابطال درخواست ابطال مدیر مالی" },
       { href: "/admin/accounting/loans", label: "وام و تسهیلات", icon: fx("Classical building"), keywords: "وام تسهیلات قسط بانک بدهی بانکی" },
       { href: "/admin/accounting/assets", label: "دارایی ثابت", icon: fx("Couch and lamp"), keywords: "دارایی ثابت استهلاک اثاثه تجهیزات ویترین ماشین رایانه دکور پیش پرداخت اجاره سالانه بیمه ودیعه رهن سپرده" },
       { href: "/admin/accounting/gift-cards", label: "بن کارت", icon: fx("Wrapped gift"), keywords: "بن کارت هدیه گیفت کارت کارت هدیه سازمانی بن خرید" },

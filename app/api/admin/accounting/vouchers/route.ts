@@ -9,6 +9,7 @@ import { templateSourceId } from "@/lib/accounting/ledger/templates";
 import { AccError, accErrorResponse, toAmount } from "@/lib/accounting/errors";
 import { actorOf, rangeFrom, readJson, requireDay } from "@/lib/accounting/api";
 import { faNum, toLatinDigits } from "@/lib/accounting/money";
+import { needsApproval, requestVoucher } from "@/lib/accounting/approvals";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -74,6 +75,12 @@ export async function POST(req: Request) {
         description: l.description ?? null,
       }));
     const actor = actorOf(guard.access);
+    // کنترل داخلی (بخش ۳۴.۸): بی مجوز «تأیید نفر دوم» ← صف تأیید
+    if (await needsApproval(prisma, guard.access, "VOUCHER")) {
+      const a = await prisma.$transaction((tx) => requestVoucher(tx, { date: requireDay(b.date), description: String(b.description ?? ""), lines }, actor));
+      await logActivity({ action: "CREATE", entity: "OTHER", entityId: a.id, entityTitle: `درخواست تأیید ${a.number}`, summary: a.title });
+      return NextResponse.json(serialize({ ok: true, pending: { id: a.id, number: a.number } }));
+    }
     const v = await prisma.$transaction((tx) =>
       postVoucher(tx, { date: requireDay(b.date), description: String(b.description ?? ""), source: "MANUAL", lines, actor }),
     );

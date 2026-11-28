@@ -27,6 +27,7 @@ export async function GET(req: Request) {
 }
 
 interface Body {
+  discountApproval?: { userId?: unknown; pin?: unknown } | null;
   terminalId?: string;
   sellerId?: string | null;
   partyId?: string | null;
@@ -98,6 +99,7 @@ export async function POST(req: Request) {
       clubSpend: b.clubSpend ? toAmount(b.clubSpend, "کارت اشتراک") : 0n,
       gifts: (Array.isArray(b.gifts) ? b.gifts : []).slice(0, 20).map((x, i) => ({ number: String(x.number ?? "").slice(0, 40), amount: toAmount(x.amount, `بن ${faNum(i + 1)}`) })),
       couponCode: typeof b.couponCode === "string" && b.couponCode.trim() ? b.couponCode.trim().slice(0, 40) : null,
+      discountApproval: b.discountApproval && typeof b.discountApproval === "object" ? { userId: String(b.discountApproval.userId ?? "").slice(0, 40), pin: String(b.discountApproval.pin ?? "").slice(0, 12) } : null,
     };
     if (new URL(req.url).searchParams.get("quote") === "1") {
       return NextResponse.json(serialize({ ok: true, quote: await quoteTicket(input, { manage: g.manage }, actorOf(g.access)) }));

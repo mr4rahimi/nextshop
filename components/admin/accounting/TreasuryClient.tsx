@@ -54,6 +54,11 @@ export default function TreasuryClient() {
                 🏦 تطبیق بانک
               </Link>
             )}
+            {can("ACC_TREASURY") && (
+              <Link href="/admin/accounting/treasury/pos-clearing" className={btn.soft}>
+                💳 تطبیق کارتخوان
+              </Link>
+            )}
             {data?.can.manage && (
             <button onClick={() => setForm({ item: null })} className={btn.primary}>
               <Plus className="h-4 w-4" aria-hidden />

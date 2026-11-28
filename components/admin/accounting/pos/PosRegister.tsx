@@ -159,6 +159,8 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
   const [quoting, setQuoting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  /** تخفیف بالای سقف صندوقدار — پنجره‌ی رمز مدیر (بخش ۳۴.۸) */
+  const [capAsk, setCapAsk] = useState<{ msg: string; p: PayResult; override: boolean } | null>(null);
   const [last, setLast] = useState<{ id: string; number: number; net: bigint; change: bigint; kind: string } | null>(null);
   const [printOn, setPrintOn] = useState(true);
   const [held, setHeld] = useState<Held[]>([]);
@@ -484,7 +486,7 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
   }
 
   // ── ثبت ──
-  async function submit(p: PayResult, override = false) {
+  async function submit(p: PayResult, override = false, approval: { userId: string; pin: string } | null = null) {
     if (busy) return;
     setBusy(true);
     setPayError(null);
@@ -500,10 +502,11 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
           transferTreasuryId: p.transferTreasuryId,
           transferRef: p.transferRef,
           org: p.org ? { orgId: p.org.orgId, amount: p.org.amount.toString(), employeeCode: p.org.employeeCode, letterNo: p.org.letterNo } : null,
-        }, clubSpend: p.club.toString(), tendered: p.tendered?.toString() ?? null, overrideCredit: override },
+        }, clubSpend: p.club.toString(), tendered: p.tendered?.toString() ?? null, overrideCredit: override, discountApproval: approval },
       });
       const t = r.ticket;
       if (win) win.location.href = `/admin/accounting/pos/tickets/${t.id}/print?auto=1`;
+      setCapAsk(null);
       setLast({ id: t.id, number: t.number, net: B(t.saleTotal) - B(t.returnTotal), change: B(t.change), kind: t.kind });
       beep();
       clearCart();
@@ -515,8 +518,11 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
       setBusy(false);
       const msg = e instanceof Error ? e.message : "ثبت نشد";
       if (msg.startsWith("OVER_CREDIT: ")) {
-        if (window.confirm(`${msg.slice(13)}.\n\nبا این حال ثبت شود؟`)) return submit(p, true);
+        if (window.confirm(`${msg.slice(13)}.\n\nبا این حال ثبت شود؟`)) return submit(p, true, approval);
         setPayError(msg.slice(13));
+      } else if (msg.startsWith("DISCOUNT_CAP: ")) {
+        setCapAsk({ msg: msg.slice(14), p, override });
+        setPayError(msg.slice(14));
       } else setPayError(msg);
       beep(false);
     }
@@ -1282,6 +1288,14 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
           onClose={() => setModal(null)}
         />
       )}
+      {capAsk && (
+        <ManagerApproval
+          message={capAsk.msg}
+          busy={busy}
+          onConfirm={(a) => submit(capAsk.p, capAsk.override, a)}
+          onClose={() => setCapAsk(null)}
+        />
+      )}
       {modal === "discount" && (
         <DiscountSheet
           line={lines[sel] ?? null}
@@ -1935,5 +1949,73 @@ function IssueCardSheet({
         </button>
       </div>
     </Overlay>
+  );
+}
+
+/** رمز تأیید مدیر صندوق برای تخفیف بالای سقف (بخش ۳۴.۸) — مدیر نامش را انتخاب می‌کند و رمز خودش را می‌زند */
+function ManagerApproval({ message, busy, onConfirm, onClose }: { message: string; busy: boolean; onConfirm: (a: { userId: string; pin: string }) => void; onClose: () => void }) {
+  const [list, setList] = useState<{ userId: string; name: string }[] | null>(null);
+  const [userId, setUserId] = useState("");
+  const [pin, setPin] = useState("");
+  useEffect(() => {
+    api<{ approvers: { userId: string; name: string }[] }>("/api/admin/accounting/pos/approver")
+      .then((d) => {
+        setList(d.approvers);
+        if (d.approvers.length === 1) setUserId(d.approvers[0].userId);
+      })
+      .catch(() => setList([]));
+  }, []);
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-3" role="dialog" aria-modal="true">
+      <div className="adm-fade-in absolute inset-0 bg-slate-950/50 backdrop-blur-sm" onClick={onClose} />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (userId && pin) onConfirm({ userId, pin });
+        }}
+        className="adm-sheet-in relative w-full max-w-sm space-y-4 rounded-3xl bg-white p-5 shadow-2xl dark:bg-gray-900"
+      >
+        <p className="text-base font-black">تأیید مدیر صندوق</p>
+        <p className="text-sm leading-7 text-amber-700 dark:text-amber-300">{message}</p>
+        {list && !list.length ? (
+          <p className="text-xs leading-6 text-gray-500">هنوز هیچ مدیر صندوقی رمز تأیید نگذاشته. مدیر در «صندوق فروشگاه ← رمز تأیید من» رمز بگذارد، یا تخفیف را کم کنید.</p>
+        ) : (
+          <>
+            <label className="block space-y-1">
+              <span className="text-xs font-black text-gray-500">مدیر</span>
+              <select value={userId} onChange={(e) => setUserId(e.target.value)} className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm dark:border-white/10 dark:bg-white/5">
+                <option value="">انتخاب کنید</option>
+                {list?.map((a) => (
+                  <option key={a.userId} value={a.userId}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-black text-gray-500">رمز تأیید</span>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="off"
+                autoFocus
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/[^0-9۰-۹]/g, "").slice(0, 8))}
+                dir="ltr"
+                className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-center text-lg tracking-[0.4em] dark:border-white/10 dark:bg-white/5"
+              />
+            </label>
+          </>
+        )}
+        <div className="flex gap-2">
+          <button type="submit" disabled={busy || !userId || !pin} className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-black text-white disabled:opacity-50">
+            {busy ? "…" : "تأیید و ثبت"}
+          </button>
+          <button type="button" onClick={onClose} className="rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-bold dark:bg-white/5">
+            انصراف
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }

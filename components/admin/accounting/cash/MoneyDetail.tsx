@@ -5,6 +5,7 @@
  * «بابت چه»ی هزینه و بخش نسیه‌اش، ابطال.
  */
 
+import PendingApproval, { type PendingInfo } from "../PendingApproval";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { formatJalali } from "@/lib/club/jalali";
@@ -18,6 +19,7 @@ import { CHEQUE_LABEL } from "./ChequesList";
 import Attachments from "../Attachments";
 
 interface Data {
+  pendingApproval?: PendingInfo | null;
   doc: {
     id: string;
     kind: "RECEIPT" | "PAYMENT" | "TRANSFER" | "EXPENSE" | "INCOME";
@@ -49,6 +51,7 @@ export default function MoneyDetail({ id }: { id: string }) {
   const [d, setD] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  const [sent, setSent] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
@@ -60,7 +63,8 @@ export default function MoneyDetail({ id }: { id: string }) {
     setBusy(true);
     setError(null);
     try {
-      await api(`/api/admin/accounting/money/${id}`, { method: "POST", json });
+      const r = await api<{ pending?: { number: number } }>(`/api/admin/accounting/money/${id}`, { method: "POST", json });
+      if (r?.pending) setSent(r.pending.number);
       setEdit(null);
       load();
     } catch (e) {
@@ -110,6 +114,7 @@ export default function MoneyDetail({ id }: { id: string }) {
         }
       />
       <ErrorText>{error}</ErrorText>
+      <PendingApproval p={d.pendingApproval} sent={d.pendingApproval ? null : sent} />
 
       <Card className="p-4 grid gap-4 md:grid-cols-[1fr_auto]">
         <div className="space-y-2">

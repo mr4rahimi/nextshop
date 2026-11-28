@@ -4,6 +4,7 @@ import { serialize } from "@/lib/serialize";
 import { can, requirePermission } from "@/lib/permissions";
 import { logActivity } from "@/lib/activity";
 import { allocateExisting, MONEY_KIND_LABELS, voidMoneyDoc } from "@/lib/accounting/cash/docs";
+import { needsApproval, pendingFor, requestVoidMoney } from "@/lib/accounting/approvals";
 import { invoiceOpenAmounts, openInvoicesOf } from "@/lib/accounting/cash/allocation";
 import { AccError, accErrorResponse, toAmount } from "@/lib/accounting/errors";
 import { actorOf, readJson } from "@/lib/accounting/api";
@@ -53,6 +54,7 @@ export async function GET(_req: Request, { params }: Params) {
       voucher,
       order: order?.order ?? null,
       allocatable,
+      pendingApproval: await pendingFor(prisma, doc.id),
       can: { write: can(guard.access, writePerm(doc.kind)), pay: can(guard.access, "ACC_TREASURY") },
     }),
   );
@@ -68,6 +70,11 @@ export async function POST(req: Request, { params }: Params) {
     if (!kind) throw new AccError("پیدا نشد", 404);
     if (!can(guard.access, writePerm(kind))) throw new AccError("دسترسی ندارید", 403);
     const b = await readJson<{ action?: string; reason?: string; allocations?: { invoiceId: string; amount: unknown }[] }>(req);
+    if (b.action === "void" && (await needsApproval(prisma, guard.access, "VOID_MONEY"))) {
+      const a = await prisma.$transaction((tx) => requestVoidMoney(tx, id, String(b.reason ?? ""), actorOf(guard.access)), { timeout: 60_000 });
+      await logActivity({ action: "CREATE", entity: "OTHER", entityId: a.id, entityTitle: `درخواست تأیید ${a.number}`, summary: a.title });
+      return NextResponse.json(serialize({ ok: true, pending: { id: a.id, number: a.number } }));
+    }
     if (b.action === "void") {
       const doc = await prisma.$transaction((tx) => voidMoneyDoc(tx, id, String(b.reason ?? ""), actorOf(guard.access)), { timeout: 60_000 });
       await logActivity({ action: "UPDATE", entity: "OTHER", entityId: id, entityTitle: `${MONEY_KIND_LABELS[doc.kind]} ${doc.number}`, summary: `ابطال ${MONEY_KIND_LABELS[doc.kind]} ${faNum(doc.number)}: ${b.reason}` });

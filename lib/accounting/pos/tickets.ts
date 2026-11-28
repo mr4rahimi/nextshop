@@ -16,6 +16,7 @@
  *    باطل شود، رسیدش در گزارش صندوق می‌ماند (تله‌ی بخش ۱۳).
  */
 
+import { checkDiscountCap } from "./discount-cap";
 import type { AccInvoice, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { AccError } from "../errors";
@@ -77,6 +78,8 @@ export interface TicketInput {
   couponCode?: string | null;
   /** بن کارت‌های فروشگاه و مبلغ خرج از هر کدام (بخش ۲۷) */
   gifts?: { number: string; amount: bigint }[];
+  /** تخفیف بالای سقف صندوقدار: مدیر صندوق و رمز تأییدش (بخش ۳۴.۸) */
+  discountApproval?: { userId?: string | null; pin?: string | null } | null;
 }
 
 export interface TicketPerms {
@@ -175,6 +178,9 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
       throw e;
     }
   };
+
+  // ── سقف تخفیف دستی صندوقدار (بخش ۳۴.۸) — پیش از کد تخفیف و تخفیف سطح ──
+  const discountApprovedByName = await checkDiscountCap(tx, saleLines, invoiceDiscount, { manage: perms.manage, quote: perms.quote, approval: input.discountApproval });
 
   // ── کد تخفیف: روی جمع بعد از تخفیف‌های صندوقدار، پیش از تخفیف سطح و گرد کردن ──
   let coupon: { id: string; code: string; userId: string | null } | null = null;
@@ -340,6 +346,7 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
 
   const ticket = await tx.accPosTicket.create({
     data: {
+      discountApprovedByName,
       number,
       yearId: year.id,
       kind,
