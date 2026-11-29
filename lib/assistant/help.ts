@@ -23,6 +23,7 @@ const TOPIC_PAGES: Record<string, string> = {
   myWork: "/admin/worklist",
   plan: "/admin/plan",
   desktop: "/admin",
+  panelMenu: "/admin/store",
   allTasks: "/admin/worklist/tasks",
   quickForm: "/admin/worklist",
   outcome: "/admin/worklist",

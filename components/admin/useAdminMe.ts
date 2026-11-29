@@ -29,6 +29,8 @@ export interface AdminMe {
   };
   /** دموی عمومی — docs/plans/demo.md */
   demo?: boolean;
+  /** مسیر بخش‌های خاموش یکپارچه‌سازی */
+  integHidden?: string[];
 }
 
 let cache: Promise<AdminMe | null> | null = null;

@@ -264,6 +264,7 @@ export const DESKTOP_CATEGORIES: DesktopCategory[] = [
       { href: "/admin/integration/mapping", label: "نگاشت محصولات", icon: fx("World map") },
       { href: "/admin/integration/inventory", label: "موجودی بازارگاه", icon: fx("Wood") },
       { href: "/admin/integration/pricing", label: "قیمت خرید", icon: fx("Pound banknote") },
+      { href: "/admin/integration/mapping?tab=bulk-price", label: "افزایش قیمت گروهی", icon: fx("Chart increasing"), keywords: "افزایش قیمت گروهی گران کردن قیمت پایه دسته برند درصدی بازارگاه" },
       { href: "/admin/integration/price-rules", label: "قوانین قیمت", icon: fx("Scroll") },
       { href: "/admin/integration/discounts", label: "تخفیف بازارگاه", icon: fx("Japanese discount button") },
       { href: "/admin/integration/connections", label: "اتصالات", icon: fx("Chains") },

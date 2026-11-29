@@ -1,45 +1,46 @@
 "use client";
 
 /**
- * سایدبار پنل مدیریت.
+ * سایدبار پنل مدیریت — از ۲.۱۷۹.۰ دو ستونه، به سبک نرم‌افزارهای سازمانی:
  *
- * سه حالت دارد و هر سه از یک درخت منو (`components/admin/nav.tsx`) ساخته می‌شوند:
+ * | ستون | چه دارد |
+ * |------|---------|
+ * | ریل (باریک، همیشه پیدا) | آیکن هر ماژول با نام کوتاه: پیشخوان، فروشگاه، حسابداری، اتصال، باشگاه، کارتابل، ابزارها؛ تنظیمات پایین |
+ * | پنل منو | پیشخوان همان ماژول، گروه‌های تاشونده (سطح ۲) و بخش‌ها (سطح ۳)، جستجو در کل پنل |
+ *
+ * کلیک روی آیکن ریل منوی آن ماژول را در پنل نشان می‌دهد؛ کلیک دوباره پیشخوان
+ * ماژول را باز می‌کند. با رفتن به هر صفحه، پنل خودش ماژول همان صفحه را نشان
+ * می‌دهد و گروهش باز می‌شود.
  *
  * | حالت | کِی | رفتار |
  * |------|-----|-------|
- * | باز | دسکتاپ، پیش‌فرض | آیکن + عنوان + زیرمنوی آکاردئونی |
- * | جمع | دسکتاپ، با دکمه‌ی پایین سایدبار یا Ctrl+B | فقط آیکن؛ زیرمنو با هاور به شکل پنل شناور کنار ریل باز می‌شود |
- * | کشویی | زیر `lg` | از سمت راست باز می‌شود، همیشه کامل است و با انتخاب هر لینک بسته می‌شود |
+ * | باز | دسکتاپ، پیش‌فرض | ریل + پنل |
+ * | جمع | Ctrl+B یا دکمه‌ی پایین ریل | فقط ریل؛ هاور روی ماژول ← پنل شناور با همه‌ی گروه‌ها |
+ * | کشویی | زیر `lg` | ریل + پنل از راست؛ با انتخاب هر لینک بسته می‌شود |
  *
- * ⚠️ **هندسه‌ی ثابت:** فاصله‌ی افقی هر ردیف در دو حالت یکی است و فقط عرض
- * سایدبار عوض می‌شود؛ متن‌ها محو می‌شوند و لبه‌ی سایدبار آن‌ها را می‌بُرد.
- * برای همین آیکن‌ها هنگام جمع‌شدن سر جایشان می‌مانند و چیزی نمی‌پرد. هر
- * padding تازه باید در هر دو حالت برابر بماند.
+ * ⚠️ جمع‌بودن با کلاس روی `<html>` است نه state (BOOT_SCRIPT پیش از اولین
+ *    رنگ‌آمیزی) تا بعد از رفرش پرش نکند.
+ * ⚠️ پنل شناور با `createPortal` روی `body` است تا لبه‌ی سایدبار نبُردش.
+ * ⚠️ فیلتر دسترسی فقط ظاهر است؛ مرز واقعی proxy.ts است.
  *
- * ⚠️ **چرا جمع‌بودن با کلاس روی `<html>` کار می‌کند و نه با state؟**
- * اگر عرض سایدبار از state می‌آمد، هر بار بعد از رفرش یک لحظه باز رندر می‌شد و
- * بعد جمع می‌پرید. اسکریپت `BOOT_SCRIPT` پیش از اولین رنگ‌آمیزی کلاس را روی
- * `<html>` می‌گذارد و CSS بقیه‌ی کار را می‌کند؛ state فقط برای منطق جاوااسکریپت
- * (پنل شناور و aria) با آن هم‌گام می‌شود.
- *
- * ⚠️ پنل شناور با `createPortal` روی `body` می‌نشیند، نه داخل ریل. داخل ریل
- * `overflow-y: auto` است و پنل از پهلو بریده می‌شد.
- *
- * مستندات: docs/features/admin-sidebar.md
+ * درخت ماژول‌ها: components/admin/modules.ts — مستندات: docs/features/admin-sidebar.md
  */
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, LogOut, PanelRightClose, PanelRightOpen, Pin, Search, X, Zap } from "lucide-react";
-import { Icon, MENU_GROUPS, type NavChild, type NavGroup, type NavItem } from "./nav";
+import { ChevronDown, ChevronLeft, LayoutGrid, LogOut, PanelRightClose, PanelRightOpen, Pin, Search, X, Zap } from "lucide-react";
+import { Icon, type NavChild, type NavGroup, type NavItem } from "./nav";
+import { ADMIN_MODULES, activeLink, allLinks, basePath, filterModules, type AdminModule, type ModuleGroup } from "./modules";
 import { canOpenPath, type GateAccess } from "@/lib/admin-sections";
 import { pathAllowedByPlan, type PanelFeatures } from "@/lib/plan/features";
 import { initialOf, useAdminMe } from "./useAdminMe";
 import { useQuickAccess } from "./quickAccess";
+import { fluentIconFor } from "./quickAccess";
 
 const STORAGE_KEY = "admin:sidebar";
+const OPEN_KEY = "admin:nav-groups";
 const COLLAPSED_CLASS = "admin-nav-collapsed";
 
 /** پیش از اولین رنگ‌آمیزی اجرا می‌شود تا سایدبار جمع، جمع رندر شود. */
@@ -47,25 +48,14 @@ const BOOT_SCRIPT =
   `(function(){try{if(localStorage.getItem(${JSON.stringify(STORAGE_KEY)})==="collapsed")` +
   `{document.documentElement.classList.add(${JSON.stringify(COLLAPSED_CLASS)})}}catch(e){}})()`;
 
-// ── تطبیق مسیر ────────────────────────────────────────────────────────────────
-
-/** بخش کوئری برای تطبیق مسیر به کار نمی‌آید (`/admin/comments?tab=blog`) */
-function basePath(href: string): string {
-  return href.split("?")[0];
-}
+// ── برای جستجوی سریع (CommandPalette) و سازگاری ───────────────────────────────
 
 function matches(pathname: string, href: string): boolean {
   const p = basePath(href);
   return pathname === p || pathname.startsWith(`${p}/`);
 }
 
-/**
- * ردیف فعال در کل منو — طولانی‌ترین مسیرِ منطبق، نه هر مسیری که با آن شروع شود.
- *
- * بدون این، در «کارتابل» هم «کارهای من» (`/admin/worklist`) و هم «تماس‌ها»
- * (`/admin/worklist/calls`) فعال می‌شدند؛ و چون «انبار» و «گزارش‌ها» زیر
- * `/admin/accounting/…` هستند، «حسابداری» هم با آن‌ها روشن می‌ماند.
- */
+/** ردیف فعال در درخت تخت — طولانی‌ترین مسیر منطبق */
 export function activeHrefIn(pathname: string, groups: NavGroup[]): string | null {
   let best: string | null = null;
   const consider = (href: string, exact?: boolean) => {
@@ -82,17 +72,6 @@ export function activeHrefIn(pathname: string, groups: NavGroup[]): string | nul
   return best;
 }
 
-function activeChildHref(activeHref: string | null, children?: NavChild[]): string | null {
-  return children?.some((c) => basePath(c.href) === activeHref) ? activeHref : null;
-}
-
-function isItemActive(activeHref: string | null, item: NavItem): boolean {
-  if (activeHref === null) return false;
-  return basePath(item.href) === activeHref || activeChildHref(activeHref, item.children) !== null;
-}
-
-// ── جستجو ─────────────────────────────────────────────────────────────────────
-
 /** ی/ي و ک/ك و اعراب را یکسان می‌کند تا جستجو به شکل تایپ حساس نباشد */
 export function normalize(s: string): string {
   return s
@@ -103,45 +82,24 @@ export function normalize(s: string): string {
     .toLowerCase();
 }
 
-function filterGroups(groups: NavGroup[], query: string): NavGroup[] {
-  const q = normalize(query);
-  if (!q) return groups;
-
-  return groups
-    .map(g => ({
-      ...g,
-      items: g.items.reduce<NavItem[]>((acc, item) => {
-        if (normalize(item.label).includes(q)) {
-          acc.push(item);
-        } else {
-          const kids = (item.children ?? []).filter(c => normalize(c.label).includes(q));
-          if (kids.length) acc.push({ ...item, children: kids });
-        }
-        return acc;
-      }, []),
-    }))
-    .filter(g => g.items.length > 0);
+function opener(access: GateAccess | null, plan: PanelFeatures = "*", hidden: string[] = []) {
+  const off = new Set(hidden);
+  return (href: string) => {
+    const path = basePath(href);
+    if (off.has(href)) return false;
+    return (!access || access.isUnrestricted || canOpenPath(path, access)) && pathAllowedByPlan(path, plan);
+  };
 }
 
-/**
- * پنهان‌کردن بخش‌هایی که کاربر به آن‌ها دسترسی ندارد.
- *
- * ⚠️ فقط راحتی است، نه امنیت — مرز واقعی proxy.ts است. تا وقتی دسترسی
- * نیامده (`null`) همه‌چیز نشان داده می‌شود تا منو پرش نکند.
- */
-export function filterByAccess(groups: NavGroup[], access: GateAccess | null, plan: PanelFeatures = "*"): NavGroup[] {
-  if ((!access || access.isUnrestricted) && plan === "*") return groups;
-  // امکانِ بیرون از بسته‌ی گردانوس هم پنهان می‌شود (lib/plan/features.ts)
-  const open = (href: string) => {
-    const path = href.split("?")[0];
-    return (!access || canOpenPath(path, access)) && pathAllowedByPlan(path, plan);
-  };
-
+/** درخت تخت با فیلتر دسترسی — جستجوی سریع از این می‌خواند */
+export function filterByAccess(groups: NavGroup[], access: GateAccess | null, plan: PanelFeatures = "*", hidden: string[] = []): NavGroup[] {
+  if ((!access || access.isUnrestricted) && plan === "*" && !hidden.length) return groups;
+  const open = opener(access, plan, hidden);
   return groups
     .map((g) => ({
       ...g,
       items: g.items.reduce<NavItem[]>((acc, item) => {
-        const kids = (item.children ?? []).filter((c) => !c.target && open(c.href));
+        const kids: NavChild[] = (item.children ?? []).filter((c) => !c.target && open(c.href));
         if (item.children?.length) {
           if (kids.length) acc.push({ ...item, href: open(item.href) ? item.href : kids[0].href, children: kids });
         } else if (open(item.href)) {
@@ -153,210 +111,121 @@ export function filterByAccess(groups: NavGroup[], access: GateAccess | null, pl
     .filter((g) => g.items.length > 0);
 }
 
+// ── آیکن سه‌بعدی یا خطی یک بخش ────────────────────────────────────────────────
+
+function LinkIcon({ href, fallback: F, size = 18 }: { href: string; fallback: ModuleGroup["icon"]; size?: number }) {
+  const fx = fluentIconFor(href);
+  if (fx) {
+    // eslint-disable-next-line @next/next/no-img-element -- آیکن ثابت محلی
+    return <img src={fx} alt="" width={size} height={size} style={{ width: size, height: size }} className="flex-shrink-0" draggable={false} />;
+  }
+  return <F className="flex-shrink-0 opacity-70" style={{ width: size - 2, height: size - 2 }} aria-hidden />;
+}
+
 // ── پنل شناور حالت جمع ────────────────────────────────────────────────────────
 
 interface FlyoutState {
-  item: NavItem;
+  module: AdminModule;
   top: number;
-  /** فاصله از لبه‌ی راست پنجره — سایدبار در RTL سمت راست است */
   right: number;
 }
 
-function Flyout({
-  state,
-  activeHref,
-  onHold,
-  onRelease,
-  onNavigate,
-}: {
+function Flyout({ state, activeHref, onHold, onRelease, onNavigate }: {
   state: FlyoutState;
   activeHref: string | null;
   onHold: () => void;
   onRelease: () => void;
   onNavigate: () => void;
 }) {
-  const { item } = state;
-  const activeChild = activeChildHref(activeHref, item.children);
-  const hasChildren = !!item.children?.length;
-
+  const m = state.module;
+  const count = m.groups.reduce((n, g) => n + g.links.length, 0);
+  const wide = count > 18;
   return createPortal(
     <div
       dir="rtl"
       onMouseEnter={onHold}
       onMouseLeave={onRelease}
       style={{ top: state.top, right: state.right }}
-      className={`admin-nav-flyout fixed z-[80] rounded-2xl border border-gray-200/80 bg-white/95 shadow-[0_16px_40px_-12px_rgba(16,24,40,.25)] backdrop-blur-xl dark:border-white/10 dark:bg-gray-900/95 ${
-        hasChildren ? "w-60 p-1.5" : "p-1"
-      }`}
+      className={`admin-nav-flyout fixed z-[80] max-h-[82vh] overflow-y-auto rounded-2xl border border-white/10 bg-[var(--nav-bg)] p-2 shadow-[0_20px_50px_-12px_rgba(0,0,0,.55)] ${wide ? "w-[34rem]" : "w-64"}`}
     >
-      <Link
-        href={item.href}
-        onClick={onNavigate}
-        className={`block rounded-xl px-3 py-2 text-[13px] font-black text-white transition-colors hover:bg-white/[0.07] ${
-          hasChildren ? "mb-1 rounded-b-none border-b border-white/[0.07]" : "whitespace-nowrap"
-        }`}
-      >
-        {item.label}
+      <Link href={m.home} onClick={onNavigate} className="mb-1 flex items-center gap-2 rounded-xl px-2.5 py-2 text-[13px] font-black text-white hover:bg-white/[0.07]">
+        <LayoutGrid className="h-4 w-4 text-[var(--nav-muted)]" aria-hidden />
+        {m.key === "home" ? "پیشخوان" : `پیشخوان ${m.short}`}
       </Link>
-
-      {hasChildren && (
-        <ul className="max-h-[60vh] space-y-0.5 overflow-y-auto">
-          {item.children!.map(child => {
-            const active = basePath(child.href) === activeChild;
-            return (
-              <li key={child.href + child.label}>
+      <div className={wide ? "columns-2 gap-2" : ""}>
+        {m.groups.map((g) => (
+          <div key={g.key} className="mb-1.5 break-inside-avoid">
+            <p className="px-2.5 pb-1 pt-1.5 text-[10.5px] font-black text-[var(--nav-muted)]">{g.label}</p>
+            {g.links.map((l) => {
+              const active = !l.target && l.href === activeHref;
+              return (
                 <Link
-                  href={child.href}
-                  target={child.target ? "_blank" : undefined}
+                  key={l.href}
+                  href={l.href}
+                  target={l.target}
                   onClick={onNavigate}
-                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${
-                    active
-                      ? "bg-white/10 text-white"
-                      : "text-white/60 hover:bg-white/[0.06] hover:text-white"
-                  }`}
+                  className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${active ? "bg-white/10 text-white" : "text-white/65 hover:bg-white/[0.06] hover:text-white"}`}
                 >
                   <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${active ? "bg-gradient-to-br from-[#9a8cff] to-[#f06aa0]" : "bg-white/20"}`} />
-                  {child.label}
+                  <span className="truncate">{l.label}</span>
                 </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+              );
+            })}
+          </div>
+        ))}
+      </div>
     </div>,
     document.body,
   );
 }
 
-// ── یک آیتم منو ───────────────────────────────────────────────────────────────
+// ── یک گروه تاشونده در پنل ───────────────────────────────────────────────────
 
-/** کلاس مشترک هر ردیف — padding افقی در هر دو حالت یکی است (هندسه‌ی ثابت) */
-const ROW =
-  "nav-row group relative flex h-10 w-full items-center gap-2.5 rounded-xl px-[7px] text-[13px] font-bold transition-colors duration-150";
-
-function NavRow({
-  item,
-  activeHref,
-  collapsed,
-  forceOpen,
-  onHoverStart,
-  onHoverEnd,
-  onNavigate,
-}: {
-  item: NavItem;
+function GroupBlock({ group, open, onToggle, activeHref, onNavigate }: {
+  group: ModuleGroup;
+  open: boolean;
+  onToggle: () => void;
   activeHref: string | null;
-  collapsed: boolean;
-  /** هنگام جستجو همه‌ی نتیجه‌ها باز می‌مانند */
-  forceOpen: boolean;
-  onHoverStart: (el: HTMLElement, item: NavItem) => void;
-  onHoverEnd: () => void;
   onNavigate: () => void;
 }) {
-  const hasChildren = !!item.children?.length;
-  const activeChild = activeChildHref(activeHref, item.children);
-  const active = isItemActive(activeHref, item);
-
-  const [open, setOpen] = useState(active);
-
-  // با رفتن به صفحه‌ای از این شاخه، شاخه خودش باز می‌شود — بدون این، کاربر بعد
-  // از کلیک روی نتیجه‌ی جستجو زیرمنوی بسته می‌دید.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- باز شدن شاخه دنبال مسیر است، نه رویداد کاربر
-    if (activeChild) setOpen(true);
-  }, [activeChild]);
-
-  const expanded = (open || forceOpen) && !collapsed;
-
-  const chip = (
-    <span
-      className={`flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-[10px] transition-all duration-200 ${
-        active
-          ? "nav-chip-active text-white"
-          : "text-[var(--nav-text)] group-hover:text-white"
-      }`}
-    >
-      <Icon name={item.icon} className="h-[18px] w-[18px]" />
-    </span>
-  );
-
-  const rowClass = `${ROW} ${
-    active
-      ? "bg-[var(--nav-active)] text-white"
-      : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"
-  }`;
-
-  const hoverProps = {
-    onMouseEnter: (e: React.MouseEvent<HTMLElement>) => onHoverStart(e.currentTarget, item),
-    onMouseLeave: onHoverEnd,
-    // در حالت جمع، پیمایش با Tab هم باید عنوان و زیرمنو را نشان بدهد
-    onFocus: (e: React.FocusEvent<HTMLElement>) => onHoverStart(e.currentTarget, item),
-    onBlur: onHoverEnd,
-  };
-
-  /** نوار باریک کنار ردیف فعال، چسبیده به لبه‌ی سایدبار */
-  const indicator = active && (
-    <span aria-hidden className="absolute -right-3 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-l-full bg-gradient-to-b from-[#9a8cff] to-[#f06aa0]" />
-  );
-
-  // در حالت جمع هیچ آکاردئونی باز نمی‌شود؛ همه‌چیز از پنل شناور می‌آید.
-  if (collapsed || !hasChildren) {
-    return (
-      <li>
-        <Link
-          href={item.href}
-          onClick={onNavigate}
-          aria-current={active && !hasChildren ? "page" : undefined}
-          className={rowClass}
-          {...hoverProps}
-        >
-          {indicator}
-          {chip}
-          <span className="nav-label flex-1 truncate text-right">{item.label}</span>
-        </Link>
-      </li>
-    );
-  }
-
+  const G = group.icon;
+  const has = group.links.some((l) => l.href === activeHref);
   return (
     <li>
-      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={expanded} className={rowClass}>
-        {indicator}
-        {chip}
-        <span className="nav-label flex-1 truncate text-right">{item.label}</span>
-        <ChevronDown
-          className={`nav-label h-4 w-4 flex-shrink-0 text-[var(--nav-muted)] transition-transform duration-200 ${expanded ? "rotate-180" : ""}`}
-          aria-hidden
-        />
-      </button>
-
-      {/* آکاردئون نرم: ارتفاع با grid-template-rows از ۰ تا اندازه‌ی واقعی می‌رود */}
-      <div
-        className={`nav-sub grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-          expanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className={`group flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-[13px] font-bold transition-colors ${
+          has ? "text-white" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"
         }`}
-        inert={!expanded}
       >
+        <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg ${has ? "nav-chip-active text-white" : "bg-white/[0.05] text-[var(--nav-text)] group-hover:text-white"}`}>
+          <G className="h-[15px] w-[15px]" strokeWidth={2} aria-hidden />
+        </span>
+        <span className="flex-1 truncate text-right">{group.label}</span>
+        <span className="text-[10px] font-bold text-[var(--nav-muted)] tabular-nums">{group.links.length.toLocaleString("fa-IR")}</span>
+        <ChevronDown className={`h-3.5 w-3.5 flex-shrink-0 text-[var(--nav-muted)] transition-transform duration-200 ${open ? "rotate-180" : ""}`} aria-hidden />
+      </button>
+      <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`} inert={!open}>
         <div className="overflow-hidden">
-          <ul className="mr-[23px] mt-0.5 mb-1.5 space-y-px border-r border-[var(--nav-line)] pr-2">
-            {item.children!.map(child => {
-              const childActive = basePath(child.href) === activeChild;
+          <ul className="mb-1.5 mr-[23px] mt-0.5 space-y-px border-r border-[var(--nav-line)] pr-2">
+            {group.links.map((l) => {
+              const active = !l.target && l.href === activeHref;
               return (
-                <li key={child.href + child.label}>
+                <li key={l.href}>
                   <Link
-                    href={child.href}
-                    target={child.target ? "_blank" : undefined}
+                    href={l.href}
+                    target={l.target}
                     onClick={onNavigate}
-                    aria-current={childActive ? "page" : undefined}
-                    className={`relative flex h-8 items-center rounded-lg px-3 text-[12.5px] font-bold transition-colors ${
-                      childActive
-                        ? "bg-white/[0.08] text-white"
-                        : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"
+                    aria-current={active ? "page" : undefined}
+                    className={`relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-[12.5px] font-bold transition-colors ${
+                      active ? "bg-white/[0.09] text-white" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"
                     }`}
                   >
-                    {childActive && (
-                      <span aria-hidden className="absolute -right-[9px] top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-gradient-to-b from-[#9a8cff] to-[#f06aa0]" />
-                    )}
-                    <span className="truncate">{child.label}</span>
+                    {active && <span aria-hidden className="absolute -right-[9px] top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-gradient-to-b from-[#9a8cff] to-[#f06aa0]" />}
+                    <LinkIcon href={l.href} fallback={group.icon} size={17} />
+                    <span className="truncate">{l.label}</span>
                   </Link>
                 </li>
               );
@@ -368,69 +237,35 @@ function NavRow({
   );
 }
 
-// ── دسترسی سریع ───────────────────────────────────────────────────────────────
+// ── دسترسی سریع (در پنل پیشخوان) ─────────────────────────────────────────────
 
-/**
- * پنج بخش پرکاربرد همین مدیر (components/admin/quickAccess.ts) بالای منو —
- * با همان آیکن سه‌بعدی پیشخوان. در حالت جمع فقط آیکن، با عنوان در پنل شناور.
- */
-function QuickNav({
-  activeHref,
-  collapsed,
-  onNavigate,
-  onHoverStart,
-  onHoverEnd,
-}: {
-  activeHref: string | null;
-  collapsed: boolean;
-  onNavigate: () => void;
-  onHoverStart: (el: HTMLElement, item: NavItem) => void;
-  onHoverEnd: () => void;
-}) {
+function QuickNav({ activeHref, onNavigate, allowed }: { activeHref: string | null; onNavigate: () => void; allowed: (href: string) => boolean }) {
   const me = useAdminMe();
-  const allowed = useCallback(
-    (href: string) => {
-      if (!me) return false;
-      const path = basePath(href);
-      return (me.isUnrestricted || canOpenPath(path, { isUnrestricted: me.isUnrestricted, permissions: me.permissions }))
-        && pathAllowedByPlan(path, me.plan?.features ?? "*");
-    },
-    [me],
-  );
-  const { items } = useQuickAccess(me?.userId, allowed, 5);
+  const { items } = useQuickAccess(me?.userId, allowed, 6);
   if (!me || items.length === 0) return null;
-
   return (
-    <div>
-      <div className="relative flex h-7 items-center gap-1.5 px-[9px]">
-        <Zap className="nav-label h-3 w-3 text-[#f5b552]" aria-hidden />
-        <p className="nav-label text-[10.5px] font-black tracking-wide text-[var(--nav-muted)]">دسترسی سریع</p>
-        <span className="nav-collapsed-only absolute right-[19px] top-1/2 h-px w-5 bg-[var(--nav-line)]" />
-      </div>
-      <ul className="space-y-0.5">
-        {items.map((a) => {
-          const active = basePath(a.href) === activeHref;
-          return (
-            <li key={a.href}>
-              <Link
-                href={a.href}
-                onClick={onNavigate}
-                onMouseEnter={(e) => collapsed && onHoverStart(e.currentTarget, { href: a.href, label: a.label })}
-                onMouseLeave={onHoverEnd}
-                onFocus={(e) => collapsed && onHoverStart(e.currentTarget, { href: a.href, label: a.label })}
-                onBlur={onHoverEnd}
-                className={`${ROW} h-9 ${active ? "bg-[var(--nav-active)] text-white" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"}`}
-              >
-                <span className="flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- آیکن ثابت محلی */}
-                  <img src={a.icon} alt="" width={22} height={22} className="h-[22px] w-[22px]" draggable={false} />
-                </span>
-                <span className="nav-label flex-1 truncate text-right text-[12.5px]">{a.label}</span>
-                {a.pinned && <Pin className="nav-label h-3 w-3 flex-shrink-0 text-[var(--nav-muted)]" aria-label="سنجاق‌شده" />}
-              </Link>
-            </li>
-          );
-        })}
+    <div className="mb-3">
+      <p className="flex h-7 items-center gap-1.5 px-2.5 text-[10.5px] font-black text-[var(--nav-muted)]">
+        <Zap className="h-3 w-3 text-[#f5b552]" aria-hidden />
+        دسترسی سریع
+      </p>
+      <ul className="space-y-px">
+        {items.map((a) => (
+          <li key={a.href}>
+            <Link
+              href={a.href}
+              onClick={onNavigate}
+              className={`flex h-9 items-center gap-2.5 rounded-xl px-2.5 text-[12.5px] font-bold transition-colors ${
+                basePath(a.href) === activeHref ? "bg-[var(--nav-active)] text-white" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"
+              }`}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- آیکن ثابت محلی */}
+              <img src={a.icon} alt="" width={20} height={20} className="h-5 w-5" draggable={false} />
+              <span className="flex-1 truncate">{a.label}</span>
+              {a.pinned && <Pin className="h-3 w-3 text-[var(--nav-muted)]" aria-label="سنجاق‌شده" />}
+            </Link>
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -438,16 +273,18 @@ function QuickNav({
 
 // ── سایدبار ───────────────────────────────────────────────────────────────────
 
-export default function AdminSidebar({
-  mobileOpen,
-  onClose,
-  storeName,
-}: {
-  mobileOpen: boolean;
-  onClose: () => void;
-  storeName?: string;
-}) {
+function readOpen(): Record<string, boolean> {
+  try {
+    const v = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobileOpen: boolean; onClose: () => void; storeName?: string }) {
   const pathname = usePathname();
+  const router = useRouter();
   const asideRef = useRef<HTMLElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -456,15 +293,45 @@ export default function AdminSidebar({
   const [query, setQuery] = useState("");
   const [flyout, setFlyout] = useState<FlyoutState | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [search, setSearch] = useState("");
+  const [view, setView] = useState<string | null>(null);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const me = useAdminMe();
 
-  // هم‌گام‌سازی state با کلاسی که BOOT_SCRIPT گذاشته است
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- هم‌گام با کلاس BOOT_SCRIPT و localStorage
     setCollapsed(document.documentElement.classList.contains(COLLAPSED_CLASS));
+    setOpenGroups(readOpen());
   }, []);
 
+  // کوئری آدرس برای لینک‌های هم‌مسیر (درآمدها، نظرات مقالات، افزایش قیمت گروهی)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- آدرس بیرون از React
+    setSearch(window.location.search);
+    const onPop = () => setSearch(window.location.search);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [pathname]);
+
+  const allowed = useMemo(
+    () => opener(me ? { isUnrestricted: me.isUnrestricted, permissions: me.permissions } : null, me?.plan?.features, me?.integHidden),
+    [me],
+  );
+  const modules = useMemo(() => filterModules(ADMIN_MODULES, allowed), [allowed]);
+  const active = useMemo(() => activeLink(pathname, search, modules), [pathname, search, modules]);
+  const activeHref = active?.href ?? null;
+
+  // با هر جابه‌جایی، پنل ماژول همان صفحه را نشان می‌دهد و پنل شناور بسته می‌شود
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- پنل دنبال مسیر است
+    setView(null);
+    setFlyout(null);
+  }, [pathname]);
+
+  const shown = modules.find((m) => m.key === (view ?? active?.module.key ?? "home")) ?? modules[0];
+
   const toggleCollapsed = useCallback(() => {
-    setCollapsed(prev => {
+    setCollapsed((prev) => {
       const next = !prev;
       document.documentElement.classList.toggle(COLLAPSED_CLASS, next);
       try {
@@ -476,7 +343,6 @@ export default function AdminSidebar({
     setQuery("");
   }, []);
 
-  // Ctrl+B (یا ⌘B) — همان میان‌بر ویرایشگرها برای جمع/باز کردن نوار کناری
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyB" && window.innerWidth >= 1024) {
@@ -488,22 +354,13 @@ export default function AdminSidebar({
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleCollapsed]);
 
-  // با هر جابه‌جایی، پنل شناور بسته می‌شود
-  useEffect(() => {
-    setFlyout(null);
-  }, [pathname]);
-
-  // ردیف فعال در بار اول دیده شود — در منوی بلند ممکن بود پایین‌تر از دید باشد
   useEffect(() => {
     asideRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
   }, []);
 
-  // کشوی موبایل: قفل اسکرول صفحه و بستن با Escape
   useEffect(() => {
     if (!mobileOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -519,288 +376,367 @@ export default function AdminSidebar({
       closeTimer.current = null;
     }
   }, []);
-
   const releaseFlyout = useCallback(() => {
     holdFlyout();
-    // بدون این شرط، هر بار عبور ماوس از روی منو در حالت باز هم یک تایمر می‌ساخت
-    setFlyout(current => {
-      if (current) closeTimer.current = setTimeout(() => setFlyout(null), 140);
-      return current;
+    setFlyout((cur) => {
+      if (cur) closeTimer.current = setTimeout(() => setFlyout(null), 160);
+      return cur;
     });
   }, [holdFlyout]);
-
   const openFlyout = useCallback(
-    (el: HTMLElement, item: NavItem) => {
-      if (!collapsed || !asideRef.current) return;
+    (el: HTMLElement, m: AdminModule) => {
+      if (!collapsed || !asideRef.current || window.innerWidth < 1024) return;
       holdFlyout();
-
       const row = el.getBoundingClientRect();
       const aside = asideRef.current.getBoundingClientRect();
-      // ارتفاع تخمینی: سرصفحه + هر زیرمنو یک ردیف. دقیق نیست، فقط برای این است
-      // که پنل از پایین پنجره بیرون نزند.
-      const hasKids = !!item.children?.length;
-      const estimated = hasKids ? 56 + item.children!.length * 34 : 40;
-      const top = hasKids
-        ? Math.max(12, Math.min(row.top - 6, window.innerHeight - estimated - 16))
-        : row.top + (row.height - estimated) / 2;
-
-      setFlyout({ item, top, right: window.innerWidth - aside.left + 8 });
+      const links = m.groups.reduce((n, g) => n + g.links.length, 0);
+      const est = Math.min(window.innerHeight * 0.82, 60 + (links > 18 ? links / 2 : links) * 30 + m.groups.length * 28);
+      const top = Math.max(12, Math.min(row.top - 6, window.innerHeight - est - 16));
+      setFlyout({ module: m, top, right: window.innerWidth - aside.left + 8 });
     },
     [collapsed, holdFlyout],
   );
-
   useEffect(() => () => holdFlyout(), [holdFlyout]);
 
-  const access: GateAccess | null = me ? { isUnrestricted: me.isUnrestricted, permissions: me.permissions } : null;
-  const groups = useMemo(
-    () => filterGroups(filterByAccess(MENU_GROUPS, access, me?.plan?.features), query),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `access` از `me` ساخته می‌شود
-    [me, query],
-  );
-  const searching = query.trim().length > 0;
-  // ردیف فعال از کل منوی مجاز حساب می‌شود، نه از نتیجه‌ی جستجو
-  const activeHref = useMemo(
-    () => activeHrefIn(pathname, filterByAccess(MENU_GROUPS, access, me?.plan?.features)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `access` از `me` ساخته می‌شود
-    [me, pathname],
-  );
+  const handleNavigate = useCallback(() => {
+    onClose();
+    setFlyout(null);
+    setQuery("");
+  }, [onClose]);
+
+  function pickModule(m: AdminModule) {
+    // در حالت جمع یا وقتی همین ماژول در پنل است ← پیشخوان ماژول
+    if (collapsed && window.innerWidth >= 1024) {
+      router.push(m.home);
+      setFlyout(null);
+      return;
+    }
+    if (shown?.key === m.key || m.key === "home") {
+      router.push(m.home);
+      if (m.key === "home") setView("home");
+      return;
+    }
+    setView(m.key);
+    setQuery("");
+  }
+
+  const groupKey = (m: AdminModule, g: ModuleGroup) => `${m.key}:${g.key}`;
+  const isOpen = (m: AdminModule, g: ModuleGroup) => {
+    const k = groupKey(m, g);
+    if (k in openGroups) return openGroups[k];
+    return g.links.some((l) => l.href === activeHref);
+  };
+  const toggleGroup = (m: AdminModule, g: ModuleGroup) => {
+    setOpenGroups((cur) => {
+      const k = groupKey(m, g);
+      const next = { ...cur, [k]: !isOpen(m, g) };
+      try {
+        localStorage.setItem(OPEN_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+  // گروه صفحه‌ی جاری همیشه باز می‌شود، حتی اگر کاربر قبلاً بسته بودش
+  useEffect(() => {
+    if (!active) return;
+    const g = active.module.groups.find((x) => x.links.some((l) => l.href === active.href));
+    if (!g) return;
+    const k = `${active.module.key}:${g.key}`;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- باز شدن گروه دنبال مسیر است
+    setOpenGroups((cur) => (cur[k] === false ? { ...cur, [k]: true } : cur));
+  }, [active]);
+
+  const results = useMemo(() => {
+    const q = normalize(query);
+    if (!q) return null;
+    const words = q.split(/\s+/);
+    return allLinks(modules).filter(({ module, group, link }) => {
+      const hay = normalize(`${link.label} ${group.label} ${module.label} ${link.keywords ?? ""}`);
+      return words.every((w) => hay.includes(w));
+    }).slice(0, 60);
+  }, [query, modules]);
 
   async function handleLogout() {
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {}
-    // حساب بعدی ممکن است کس دیگری باشد — بارگذاری کامل تا کش دسترسی هم پاک شود
     window.location.href = "/admin/login";
   }
 
-  /** روی موبایل هر انتخابی کشو را می‌بندد؛ روی دسکتاپ کاری نمی‌کند */
-  const handleNavigate = useCallback(() => {
-    onClose();
-    setFlyout(null);
-  }, [onClose]);
+  const top = modules.filter((m) => !m.bottom);
+  const bottom = modules.filter((m) => m.bottom);
+
+  const railButton = (m: AdminModule) => {
+    const isActive = active?.module.key === m.key;
+    const isShown = shown?.key === m.key;
+    return (
+      <li key={m.key}>
+        <button
+          type="button"
+          onClick={() => pickModule(m)}
+          onMouseEnter={(e) => openFlyout(e.currentTarget, m)}
+          onMouseLeave={releaseFlyout}
+          onFocus={(e) => openFlyout(e.currentTarget, m)}
+          onBlur={releaseFlyout}
+          aria-label={m.label}
+          aria-current={isActive ? "true" : undefined}
+          title={collapsed ? undefined : m.label}
+          className={`rail-btn group relative flex w-full flex-col items-center gap-1 rounded-xl py-1.5 transition-colors ${
+            isShown ? "text-white" : "text-[var(--nav-text)] hover:text-white"
+          }`}
+        >
+          {isActive && <span aria-hidden className="absolute -right-2 top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-l-full bg-gradient-to-b from-[#9a8cff] to-[#f06aa0]" />}
+          <span
+            className={`flex h-10 w-10 items-center justify-center rounded-[12px] transition-all duration-200 ${
+              isActive ? "nav-chip-active text-white" : isShown ? "bg-white/[0.12]" : "group-hover:bg-[var(--nav-hover)]"
+            }`}
+          >
+            <m.icon className="h-[19px] w-[19px]" strokeWidth={1.9} aria-hidden />
+          </span>
+          <span className="w-full truncate px-0.5 text-center text-[10px] font-bold leading-4">{m.short}</span>
+        </button>
+      </li>
+    );
+  };
 
   return (
     <>
       <script dangerouslySetInnerHTML={{ __html: BOOT_SCRIPT }} />
 
-      {/* پرده‌ی کشوی موبایل */}
       <div
         onClick={onClose}
         aria-hidden
-        className={`fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-sm transition-opacity duration-300 lg:hidden ${
-          mobileOpen ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
+        className={`fixed inset-0 z-40 bg-slate-950/45 backdrop-blur-sm transition-opacity duration-300 lg:hidden ${mobileOpen ? "opacity-100" : "pointer-events-none opacity-0"}`}
       />
 
       <aside
         ref={asideRef}
         aria-label="منوی پنل"
-        className={`admin-nav fixed top-0 right-0 z-50 flex h-full flex-col overflow-hidden border-l border-[var(--adm-border)] bg-white lg:relative lg:z-auto dark:bg-gray-900 ${
+        className={`admin-nav fixed right-0 top-0 z-50 flex h-full overflow-hidden border-l border-[var(--adm-border)] lg:relative lg:z-auto ${
           mobileOpen ? "translate-x-0 shadow-2xl" : "translate-x-full lg:translate-x-0"
         }`}
       >
-        {/* سرصفحه */}
-        <div className="flex h-16 flex-shrink-0 items-center gap-2.5 px-3">
-          <Link
-            href="/admin"
-            onClick={handleNavigate}
-            className="mr-[7px] flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-[11px] bg-[image:var(--adm-grad)] shadow-lg shadow-fuchsia-500/25 ring-1 ring-inset ring-white/25"
-            aria-label="داشبورد"
-          >
-            <Icon name="widgets" className="h-[18px] w-[18px] text-white" />
-          </Link>
-
-          <div className="nav-label min-w-0 flex-1">
-            <p className="truncate text-[14px] font-black text-white">پنل مدیریت</p>
-            <p className="truncate text-[11px] font-bold text-[var(--nav-muted)]">{storeName || "مدیریت فروشگاه"}</p>
+        {/* ── ریل ماژول‌ها ── */}
+        <div className="nav-rail flex w-[4.5rem] flex-shrink-0 flex-col items-stretch">
+          <div className="flex h-16 flex-shrink-0 items-center justify-center">
+            <Link
+              href="/admin"
+              onClick={handleNavigate}
+              className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-[image:var(--adm-grad)] shadow-lg shadow-fuchsia-500/25 ring-1 ring-inset ring-white/25"
+              aria-label="پیشخوان"
+              title={storeName || "پنل مدیریت"}
+            >
+              <Icon name="widgets" className="h-[19px] w-[19px] text-white" />
+            </Link>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="بستن منو"
-            className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-[var(--nav-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white lg:hidden"
-          >
-            <X className="h-5 w-5" aria-hidden />
-          </button>
-        </div>
-
-        {/* جستجو — در حالت جمع همان جعبه فقط آیکنش پیداست و با کلیک باز می‌شود */}
-        <div className="flex-shrink-0 px-3 pb-2">
-          <div className="relative h-10">
-            <span className="pointer-events-none absolute inset-y-0 right-0 flex w-12 items-center justify-center text-[var(--nav-muted)]">
-              <Search className="h-4 w-4" aria-hidden />
-            </span>
-            <input
-              ref={searchRef}
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => e.key === "Escape" && setQuery("")}
-              // مدیر رمز مرورگر در صفحه‌ای با فیلد رمز (کلید GapGPT، توکن بازارگاه) این جعبه را
-              // فیلد نام کاربری می‌گرفت و شماره‌ی ادمین را در آن می‌ریخت
-              type="search"
-              name="admin-nav-search"
-              autoComplete="off"
-              data-1p-ignore
-              data-lpignore="true"
-              placeholder="جستجو در منو…"
-              aria-label="جستجو در منو"
-              className="nav-search h-full w-full appearance-none rounded-xl [&::-webkit-search-cancel-button]:hidden border border-[var(--nav-line)] bg-[var(--nav-field)] pr-11 pl-8 text-[13px] font-bold text-white placeholder:font-medium placeholder:text-[var(--nav-muted)] transition-[border-color,background-color,box-shadow] focus:border-[#9a8cff]/60 focus:bg-white/[0.09] focus:outline-none focus:ring-4 focus:ring-[#9a8cff]/15"
-            />
-            {searching && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery("");
-                  searchRef.current?.focus();
-                }}
-                aria-label="پاک کردن جستجو"
-                className="nav-label absolute inset-y-0 left-0 flex w-8 items-center justify-center text-[var(--nav-muted)] transition-colors hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            )}
+          <nav className="admin-nav-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2" aria-label="ماژول‌ها">
+            <ul className="space-y-1">{top.map(railButton)}</ul>
+          </nav>
+          <div className="flex-shrink-0 space-y-1 border-t border-[var(--nav-line)] px-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] pt-2">
+            <ul>{bottom.map(railButton)}</ul>
             <button
               type="button"
-              onClick={() => {
-                toggleCollapsed();
-                setTimeout(() => searchRef.current?.focus(), 220);
-              }}
-              aria-label="جستجو در منو"
-              title="جستجو در منو"
-              className="nav-collapsed-only absolute inset-0 rounded-xl"
-            />
-          </div>
-        </div>
-
-        {/* درخت منو */}
-        <nav className="admin-nav-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-4 pt-1">
-          {groups.length === 0 && (
-            <p className="nav-label px-2 py-8 text-center text-xs font-bold text-[var(--nav-muted)]">چیزی پیدا نشد</p>
-          )}
-
-          {!searching && <QuickNav activeHref={activeHref} collapsed={collapsed} onNavigate={handleNavigate} onHoverStart={openFlyout} onHoverEnd={releaseFlyout} />}
-
-          {groups.map((group, gi) => (
-            <div key={group.label} className={gi > 0 || !searching ? "mt-3" : ""}>
-              {/* عنوان گروه ارتفاع ثابت دارد؛ در حالت جمع جایش یک خط کوتاه می‌نشیند */}
-              <div className="relative flex h-7 items-center px-[9px]">
-                <p className="nav-label text-[10.5px] font-black tracking-wide text-[var(--nav-muted)]">{group.label}</p>
-                <span className="nav-collapsed-only absolute right-[19px] top-1/2 h-px w-5 bg-[var(--nav-line)]" />
-              </div>
-              <ul className="space-y-0.5">
-                {group.items.map(item => (
-                  <NavRow
-                    key={item.href + item.label}
-                    item={item}
-                    activeHref={activeHref}
-                    collapsed={collapsed}
-                    forceOpen={searching}
-                    onHoverStart={openFlyout}
-                    onHoverEnd={releaseFlyout}
-                    onNavigate={handleNavigate}
-                  />
-                ))}
-              </ul>
-            </div>
-          ))}
-        </nav>
-
-        {/* پاصفحه */}
-        <div className="flex-shrink-0 border-t border-[var(--nav-line)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <button
-            type="button"
-            onClick={toggleCollapsed}
-            title={collapsed ? "باز کردن منو (Ctrl+B)" : "جمع کردن منو (Ctrl+B)"}
-            aria-label={collapsed ? "باز کردن منو" : "جمع کردن منو"}
-            className={`${ROW} mb-1 hidden text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white lg:flex`}
-          >
-            <span className="flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center">
+              onClick={toggleCollapsed}
+              title={collapsed ? "باز کردن منو (Ctrl+B)" : "جمع کردن منو (Ctrl+B)"}
+              aria-label={collapsed ? "باز کردن منو" : "جمع کردن منو"}
+              className="hidden h-9 w-full items-center justify-center rounded-xl text-[var(--nav-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white lg:flex"
+            >
               {collapsed ? <PanelRightOpen className="h-[18px] w-[18px]" aria-hidden /> : <PanelRightClose className="h-[18px] w-[18px]" aria-hidden />}
-            </span>
-            <span className="nav-label flex-1 truncate text-right text-[12.5px]">جمع کردن منو</span>
-            <kbd className="nav-label rounded-md border border-[var(--nav-line)] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[var(--nav-muted)]" dir="ltr">
-              Ctrl B
-            </kbd>
-          </button>
-
-          <div className="nav-user flex items-center gap-2.5 rounded-2xl bg-white/[0.05] p-[7px] ring-1 ring-inset ring-white/[0.06]">
+            </button>
             <span
-              className="flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-full bg-[image:var(--adm-grad)] text-[13px] font-black text-white ring-2 ring-white/10"
+              className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-[image:var(--adm-grad)] text-[13px] font-black text-white ring-2 ring-white/10"
               title={me?.name ?? undefined}
             >
               {initialOf(me?.name)}
             </span>
-            <div className="nav-label min-w-0 flex-1">
-              <p className="truncate text-[12.5px] font-black text-white">{me?.name || "مدیر"}</p>
-              <p className="truncate text-[11px] font-bold text-[var(--nav-muted)]">
-                {me?.roleTitle || (me?.isUnrestricted ? "دسترسی کامل" : " ")}
-              </p>
+          </div>
+        </div>
+
+        {/* ── پنل منوی ماژول ── */}
+        <div className="nav-panel flex min-w-0 flex-1 flex-col">
+          <div className="flex h-16 flex-shrink-0 items-center gap-2 px-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[14px] font-black text-white">{results ? "جستجو در پنل" : shown?.label ?? "پنل مدیریت"}</p>
+              <p className="truncate text-[11px] font-bold text-[var(--nav-muted)]">{results ? `${results.length.toLocaleString("fa-IR")} نتیجه` : storeName || "مدیریت فروشگاه"}</p>
             </div>
             <button
               type="button"
-              onClick={handleLogout}
-              disabled={loggingOut}
-              title="خروج از حساب"
-              aria-label="خروج از حساب"
-              className="nav-logout flex h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-xl text-[var(--nav-muted)] transition-colors hover:bg-red-500/15 hover:text-red-300 disabled:opacity-50"
+              onClick={onClose}
+              aria-label="بستن منو"
+              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-[var(--nav-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white lg:hidden"
             >
-              <LogOut className="h-[17px] w-[17px]" aria-hidden />
+              <X className="h-5 w-5" aria-hidden />
             </button>
+          </div>
+
+          <div className="flex-shrink-0 px-3 pb-2">
+            <div className="relative h-10">
+              <span className="pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[var(--nav-muted)]">
+                <Search className="h-4 w-4" aria-hidden />
+              </span>
+              <input
+                ref={searchRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+                type="search"
+                name="admin-nav-search"
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                placeholder="جستجو در همه‌ی بخش‌ها…"
+                aria-label="جستجو در منو"
+                className="h-full w-full appearance-none rounded-xl border border-[var(--nav-line)] bg-[var(--nav-field)] pl-8 pr-10 text-[13px] font-bold text-white transition-[border-color,background-color,box-shadow] placeholder:font-medium placeholder:text-[var(--nav-muted)] focus:border-[#9a8cff]/60 focus:bg-white/[0.09] focus:outline-none focus:ring-4 focus:ring-[#9a8cff]/15 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    searchRef.current?.focus();
+                  }}
+                  aria-label="پاک کردن جستجو"
+                  className="absolute inset-y-0 left-0 flex w-8 items-center justify-center text-[var(--nav-muted)] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <nav className="admin-nav-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-4 pt-1">
+            {results ? (
+              results.length === 0 ? (
+                <p className="px-2 py-8 text-center text-xs font-bold text-[var(--nav-muted)]">چیزی پیدا نشد</p>
+              ) : (
+                <ul className="space-y-px">
+                  {results.map(({ module, group, link }) => (
+                    <li key={module.key + link.href}>
+                      <Link
+                        href={link.href}
+                        target={link.target}
+                        onClick={handleNavigate}
+                        className="flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-[var(--nav-text)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white"
+                      >
+                        <LinkIcon href={link.href} fallback={group.icon} size={20} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[12.5px] font-bold">{link.label}</span>
+                          <span className="block truncate text-[10.5px] text-[var(--nav-muted)]">
+                            {module.short} › {group.label}
+                          </span>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : shown?.key === "home" ? (
+              <>
+                <QuickNav activeHref={activeHref} onNavigate={handleNavigate} allowed={allowed} />
+                <p className="flex h-7 items-center px-2.5 text-[10.5px] font-black text-[var(--nav-muted)]">ماژول‌ها</p>
+                <ul className="space-y-px">
+                  {modules.filter((m) => m.key !== "home").map((m) => (
+                    <li key={m.key}>
+                      <button
+                        type="button"
+                        onClick={() => setView(m.key)}
+                        className="group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-right text-[var(--nav-text)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white"
+                      >
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px] bg-white/[0.06]">
+                          <m.icon className="h-4 w-4" aria-hidden />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[12.5px] font-bold">{m.label}</span>
+                          <span className="block truncate text-[10.5px] text-[var(--nav-muted)]">{m.desc}</span>
+                        </span>
+                        <ChevronLeft className="h-3.5 w-3.5 flex-shrink-0 text-[var(--nav-muted)]" aria-hidden />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : shown ? (
+              <>
+                <Link
+                  href={shown.home}
+                  onClick={handleNavigate}
+                  aria-current={pathname === basePath(shown.home) ? "page" : undefined}
+                  className={`mb-1.5 flex h-10 items-center gap-2.5 rounded-xl px-2.5 text-[13px] font-black transition-colors ${
+                    pathname === basePath(shown.home) ? "bg-[var(--nav-active)] text-white" : "text-white/85 hover:bg-[var(--nav-hover)] hover:text-white"
+                  }`}
+                >
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.08]">
+                    <LayoutGrid className="h-[15px] w-[15px]" aria-hidden />
+                  </span>
+                  پیشخوان {shown.short}
+                </Link>
+                <ul className="space-y-0.5">
+                  {shown.groups.map((g) => (
+                    <GroupBlock
+                      key={g.key}
+                      group={g}
+                      open={isOpen(shown, g)}
+                      onToggle={() => toggleGroup(shown, g)}
+                      activeHref={activeHref}
+                      onNavigate={handleNavigate}
+                    />
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </nav>
+
+          <div className="flex-shrink-0 border-t border-[var(--nav-line)] p-2.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+            <div className="flex items-center gap-2 rounded-xl bg-white/[0.05] p-1.5 pr-2.5 ring-1 ring-inset ring-white/[0.06]">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[12.5px] font-black text-white">{me?.name || "مدیر"}</p>
+                <p className="truncate text-[10.5px] font-bold text-[var(--nav-muted)]">{me?.roleTitle || (me?.isUnrestricted ? "دسترسی کامل" : " ")}</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                title="خروج از حساب"
+                aria-label="خروج از حساب"
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-[var(--nav-muted)] transition-colors hover:bg-red-500/15 hover:text-red-300 disabled:opacity-50"
+              >
+                <LogOut className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
           </div>
         </div>
       </aside>
 
-      {flyout && (
-        <Flyout
-          state={flyout}
-          activeHref={activeHref}
-          onHold={holdFlyout}
-          onRelease={releaseFlyout}
-          onNavigate={handleNavigate}
-        />
-      )}
+      {flyout && <Flyout state={flyout} activeHref={activeHref} onHold={holdFlyout} onRelease={releaseFlyout} onNavigate={handleNavigate} />}
 
       <style>{`
         .admin-nav {
           background: var(--nav-bg);
           box-shadow: inset 1px 0 0 rgb(255 255 255 / 0.04);
-          width: min(18rem, 86vw);
+          width: min(21rem, 92vw);
           transition: width .24s cubic-bezier(.4,0,.2,1), transform .3s cubic-bezier(.32,.72,0,1);
         }
-        @media (min-width: 1024px) { .admin-nav { width: 17rem; } }
-        .nav-label { transition: opacity .16s ease; white-space: nowrap; }
-        /* آیکن ردیف فعال: شیب برند با هاله‌ی نرم */
+        @media (min-width: 1024px) { .admin-nav { width: 19.5rem; } }
+        .nav-rail { background: rgb(0 0 0 / 0.22); border-left: 1px solid var(--nav-line); }
+        .nav-panel { transition: opacity .16s ease; }
         .nav-chip-active {
           background: var(--adm-grad);
           box-shadow: 0 8px 18px -8px rgb(236 91 149 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.25);
         }
-        .nav-collapsed-only { display: none; }
-
         .admin-nav-flyout { animation: adminNavFlyIn .14s ease-out; }
         @keyframes adminNavFlyIn {
           from { opacity: 0; transform: translateX(6px); }
           to   { opacity: 1; transform: translateX(0); }
         }
-
-        /* حالت جمع فقط روی دسکتاپ معنا دارد — کشوی موبایل همیشه کامل است.
-           عرض کم می‌شود، متن‌ها محو می‌شوند و زیرمنوها نرم بسته می‌شوند؛
-           هیچ padding‌ای عوض نمی‌شود تا آیکن‌ها سر جایشان بمانند. */
+        /* حالت جمع فقط روی دسکتاپ: فقط ریل می‌ماند؛ ریل جابه‌جا نمی‌شود */
         @media (min-width: 1024px) {
           html.${COLLAPSED_CLASS} .admin-nav { width: 4.5rem; }
-          html.${COLLAPSED_CLASS} .admin-nav .nav-label { opacity: 0; pointer-events: none; }
-          html.${COLLAPSED_CLASS} .admin-nav .nav-collapsed-only { display: block; }
-          html.${COLLAPSED_CLASS} .admin-nav .nav-sub { grid-template-rows: 0fr; opacity: 0; }
-          html.${COLLAPSED_CLASS} .admin-nav .nav-search { color: transparent; }
-          html.${COLLAPSED_CLASS} .admin-nav .nav-search::placeholder { color: transparent; }
-          /* کارت کاربر: دکمه‌ی خروج زیر آواتار می‌رود */
-          html.${COLLAPSED_CLASS} .admin-nav .nav-user { flex-direction: column; background: transparent; }
-          html.${COLLAPSED_CLASS} .admin-nav .nav-user .nav-label { display: none; }
+          html.${COLLAPSED_CLASS} .admin-nav .nav-panel { opacity: 0; pointer-events: none; }
+          html.${COLLAPSED_CLASS} .admin-nav .nav-rail { border-left-color: transparent; }
         }
-
         @media (prefers-reduced-motion: reduce) {
-          .admin-nav, .admin-nav-flyout, .nav-label, .nav-sub { transition: none; animation: none; }
+          .admin-nav, .admin-nav-flyout, .nav-panel { transition: none; animation: none; }
         }
       `}</style>
     </>

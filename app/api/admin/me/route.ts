@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getStaffAccess } from "@/lib/permissions";
 import { getLicenseState } from "@/lib/plan/license";
 import { isDemo } from "@/lib/demo";
+import { hiddenIntegrationHrefs } from "@/lib/integration/core/config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +24,8 @@ export async function GET() {
     permissions: access.isUnrestricted ? [] : access.permissions,
     plan: await planSummary(),
     demo: isDemo(),
+    // بخش‌هایی که در «یکپارچه‌سازی ← تنظیمات» خاموش‌اند — منو پنهانشان می‌کند
+    integHidden: [...(await hiddenIntegrationHrefs().catch(() => new Set<string>()))],
   });
 }
 

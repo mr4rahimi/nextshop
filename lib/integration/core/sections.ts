@@ -10,7 +10,7 @@
 
 export type IntegSectionKey =
   | "home" | "orders" | "messages" | "listing" | "createProducts" | "mapping" | "inventory"
-  | "pricing" | "priceRules" | "discounts" | "connections" | "baleBot"
+  | "pricing" | "bulkPrice" | "priceRules" | "discounts" | "connections" | "baleBot"
   | "queue" | "logs" | "settings" | "guide";
 
 export type IntegGroup = "daily" | "products" | "price" | "setup";
@@ -44,6 +44,7 @@ export const INTEG_SECTIONS: IntegSection[] = [
   { key: "mapping", href: "/admin/integration/mapping", label: "نگاشت محصولات", desc: "وصل‌کردن هر محصول سایت به همان محصول در بازارگاه و حسابداری", group: "products", core: true },
   { key: "inventory", href: "/admin/integration/inventory", label: "موجودی", desc: "موجودی مشترک محصولات نگاشت‌شده و ارسال آن به بازارگاه‌ها", group: "products", core: true },
   { key: "pricing", href: "/admin/integration/pricing", label: "قیمت خرید", desc: "قیمت خرید هر محصول — پایه‌ی محاسبه‌ی قیمت بازارگاه", group: "price" },
+  { key: "bulkPrice", href: "/admin/integration/mapping?tab=bulk-price", label: "افزایش قیمت گروهی", desc: "بالا یا پایین بردن قیمت پایه‌ی یک دسته، برند یا چند محصول؛ قیمت همه‌ی بازارگاه‌ها به همان نسبت — docs/integrations/bulk-price.md", group: "price" },
   { key: "priceRules", href: "/admin/integration/price-rules", label: "قوانین قیمت", desc: "کارمزد، ارسال و سود هر بازارگاه برای ساختن قیمت فروش", group: "price" },
   { key: "discounts", href: "/admin/integration/discounts", label: "تخفیف بازارگاه", desc: "تخفیف زمان‌دار جدا برای هر بازارگاه", group: "price", needsMarketplace: true },
   { key: "connections", href: "/admin/integration/connections", label: "اتصالات", desc: "کلید و توکن هر سرویس و آزمایش اتصال", group: "setup", core: true },
@@ -62,7 +63,7 @@ export const INTEG_PROFILES: { key: string; label: string; desc: string; hidden:
     key: "simple",
     label: "ساده",
     desc: "فروشگاه کوچک: سفارش، نگاشت، موجودی و قرار دادن محصول. قیمت بازارگاه همان قیمت سایت.",
-    hidden: ["pricing", "priceRules", "discounts", "baleBot", "queue", "logs"],
+    hidden: ["pricing", "bulkPrice", "priceRules", "discounts", "baleBot", "queue", "logs"],
   },
   {
     key: "standard",
