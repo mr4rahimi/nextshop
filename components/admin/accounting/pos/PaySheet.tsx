@@ -136,6 +136,9 @@ export default function PaySheet({
   const [orgAmt, setOrgAmt] = useState(start === "org" ? afterClub.toString() : "");
   const [empCode, setEmpCode] = useState("");
   const [letterNo, setLetterNo] = useState("");
+  // فهرست سازمان‌ها: بعد از انتخاب جمع می‌شود؛ با سازمان زیاد جستجو دارد
+  const [orgPicking, setOrgPicking] = useState(false);
+  const [orgQ, setOrgQ] = useState("");
   const [quote, setQuote] = useState<{ key: string; q: OrgQuote | null; error?: string } | null>(null);
   const org = orgs.find((o) => o.id === orgId) ?? null;
   const orgB = canOrg && org ? B(orgAmt) : 0n;
@@ -234,8 +237,8 @@ export default function PaySheet({
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-3" role="dialog" aria-modal="true">
       <div className="adm-fade-in absolute inset-0 bg-slate-950/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="adm-sheet-in relative w-full max-w-xl overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-gray-900">
-        <div className={`px-6 pb-5 pt-5 text-white ${refund ? "bg-gradient-to-br from-rose-500 to-rose-700" : allCredit ? "bg-gradient-to-br from-orange-500 to-orange-700" : "bg-gradient-to-br from-emerald-500 to-emerald-700"}`}>
+      <div className="adm-sheet-in relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl dark:bg-gray-900">
+        <div className={`shrink-0 px-6 pb-4 pt-4 text-white ${refund ? "bg-gradient-to-br from-rose-500 to-rose-700" : allCredit ? "bg-gradient-to-br from-orange-500 to-orange-700" : "bg-gradient-to-br from-emerald-500 to-emerald-700"}`}>
           <div className="flex items-center justify-between">
             <p className="text-sm font-bold opacity-90">{refund ? "پس دادن به مشتری" : allCredit ? "ثبت بدهکار — همه روی حساب مشتری" : "مبلغ قابل پرداخت"}</p>
             <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15" aria-label="بستن">
@@ -251,7 +254,7 @@ export default function PaySheet({
           {giftPaid > 0n && <p className="mt-1 text-xs font-bold opacity-90">{formatAmount(giftPaid)} تومان با بن کارت پرداخت شد؛ این مبلغ باقی است</p>}
         </div>
 
-        <div className="space-y-4 p-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5">
           {due > 0n && (
             <>
               <div className={`grid gap-2 ${canTransfer ? "grid-cols-3" : "grid-cols-2"}`}>
@@ -303,11 +306,36 @@ export default function PaySheet({
 
               {canOrg && (orgB > 0n || start === "org" || orgAmt !== "") && (
                 <div className="space-y-2 rounded-2xl border-2 border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/10">
-                  <div className="flex flex-wrap gap-1.5">
-                    {orgs.map((o) => (
+                  {org && !orgPicking ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-xl border-2 bg-white px-3 py-1.5 text-xs font-black dark:bg-white/10" style={{ borderColor: org.color ?? "#4f46e5", color: org.color ?? "#4f46e5" }}>
+                        {org.name}
+                        <span className="mr-1 text-[10px] font-bold opacity-70">
+                          {monthsText(org)}
+                          {org.commissionBp ? ` · ${org.commissionBp / 100}٪` : ""}
+                        </span>
+                      </span>
+                      {orgs.length > 1 && (
+                        <button onClick={() => setOrgPicking(true)} className="shrink-0 rounded-lg bg-indigo-500/10 px-2.5 py-1 text-xs font-black text-indigo-700 dark:text-indigo-300">
+                          تغییر سازمان
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {orgs.length > 8 && (
+                        <input
+                          value={orgQ}
+                          onChange={(e) => setOrgQ(e.target.value)}
+                          placeholder="جستجوی سازمان…"
+                          className="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-indigo-500 dark:border-white/10 dark:bg-white/5"
+                        />
+                      )}
+                  <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+                    {orgs.filter((o) => !orgQ.trim() || o.name.includes(orgQ.trim())).map((o) => (
                       <button
                         key={o.id}
-                        onClick={() => setOrgId(o.id)}
+                        onClick={() => (setOrgId(o.id), setOrgPicking(false), setOrgQ(""))}
                         className={`rounded-xl border-2 px-3 py-1.5 text-xs font-black transition ${orgId === o.id ? "bg-white dark:bg-white/10" : "border-transparent bg-white/50 dark:bg-white/[0.03]"}`}
                         style={orgId === o.id ? { borderColor: o.color ?? "#4f46e5", color: o.color ?? "#4f46e5" } : undefined}
                       >
@@ -319,6 +347,8 @@ export default function PaySheet({
                       </button>
                     ))}
                   </div>
+                    </>
+                  )}
                   {org && (
                     <>
                       <div className="grid grid-cols-[1fr_auto] items-end gap-2">
@@ -493,7 +523,9 @@ export default function PaySheet({
               )}
             </>
           )}
+        </div>
 
+        <div className="shrink-0 space-y-2 border-t border-gray-100 p-4 dark:border-white/10">
           {error && <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-bold text-red-600 dark:bg-red-500/10">{error}</p>}
 
           <button
