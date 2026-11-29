@@ -6,12 +6,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Download, FileSpreadsheet, Pencil, Phone, Search, Upload, Wallet } from "lucide-react";
+import { AlertTriangle, Download, FileSpreadsheet, FileText, Hourglass, Pencil, Phone, Printer, Search, Upload, Wallet } from "lucide-react";
 import JalaliDatePicker from "@/components/admin/JalaliDatePicker";
 import { formatJalali } from "@/lib/club/jalali";
 import { faNum, formatAmount, parseAmountInput } from "@/lib/accounting/money";
 import { api, Badge, btn, Card, Chips, Empty, ErrorText, Field, inputCls, PageHeader, Sheet, Stat } from "../ui";
-import { B, ContractSheet, Mini, OrgForm, Progress, STATUS_LABEL, Terms, orgColor, pct, periodFa, type Org } from "./shared";
+import { ADJ_LABEL, B, ContractSheet, Mini, OrgForm, Progress, STATUS_LABEL, Terms, orgColor, pct, periodFa, type Org } from "./shared";
+import { LetterSheet } from "./OrgLetters";
 
 interface MonthRow {
   period: string;
@@ -67,8 +68,68 @@ interface SettlementRow {
   voidedAt: string | null;
   voidReason: string | null;
 }
+interface AgingRow {
+  key: string;
+  label: string;
+  amount: string;
+  people: { partyId: string; name: string; amount: string; oldest: string }[];
+}
+interface GapRow {
+  id: string;
+  partyId: string;
+  name: string;
+  expected: string;
+  received: string;
+  reason: string;
+  reasonLabel: string;
+  note: string | null;
+  settlement: { id: string; number: number; period: string; createdAt: string };
+  remaining: string;
+  overdueNow: string;
+}
+interface AdjRow {
+  id: string;
+  number: number;
+  kind: "RETURN" | "TRANSFER";
+  gross: string;
+  net: string;
+  reason: string;
+  createdByName: string;
+  createdAt: string;
+  voidedAt: string | null;
+  voidReason: string | null;
+  posTicketId: string | null;
+  newContractId: string | null;
+  contract: { id: string; number: number; customerName: string };
+}
+interface LetterRow {
+  id: string;
+  number: number;
+  period: string;
+  date: string;
+  totalGross: string;
+  totalNet: string;
+  overdue: string;
+  people: number;
+  createdByName: string;
+  createdAt: string;
+  voidedAt: string | null;
+}
+export const GAP_REASONS: Record<string, string> = {
+  UNKNOWN: "نامشخص",
+  LEAVE: "مرخصی بی‌حقوق",
+  CAP: "سقف کسر حقوق پر بود",
+  TRANSFER: "انتقال به اداره‌ی دیگر",
+  QUIT: "ترک کار یا بازنشستگی",
+  LATER: "ماه بعد کسر می‌شود",
+  OTHER: "دیگر",
+};
 interface Data {
   org: Org;
+  aging: AgingRow[];
+  gaps: GapRow[];
+  adjustments: AdjRow[];
+  letters: LetterRow[];
   kpi: { debt: string; overdue: string; sales: string; commission: string; thisMonth: string; thisMonthPaid: string; customers: number; allCustomers: number; ledgerBalance: string; period: string };
   months: MonthRow[];
   customers: CustomerRow[];
@@ -77,7 +138,7 @@ interface Data {
   treasuries: { id: string; name: string; kind: string }[];
   can: { manage: boolean; settle: boolean };
 }
-type Tab = "months" | "customers" | "contracts" | "settlements";
+type Tab = "months" | "customers" | "contracts" | "settlements" | "gaps" | "letters" | "adjust";
 
 const MONTH_STATE: Record<MonthRow["state"], { label: string; tone: "green" | "red" | "amber" | "blue" | "gray" }> = {
   PAID: { label: "رسید", tone: "green" },
@@ -97,6 +158,8 @@ export default function OrgDetail({ id }: { id: string }) {
   const [contract, setContract] = useState<string | null>(null);
   const [customer, setCustomer] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [letter, setLetter] = useState<{ period?: string; id?: string } | null>(null);
+  const [agingOpen, setAgingOpen] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -151,6 +214,11 @@ export default function OrgDetail({ id }: { id: string }) {
                 <Wallet className="h-4 w-4" aria-hidden /> {o.selfPay ? "دریافت قسط از مشتری" : "ثبت دریافت از سازمان"}
               </button>
             )}
+            {!o.selfPay && (d.can.manage || d.can.settle) && (
+              <button onClick={() => setLetter({ period: k.period })} className={btn.soft}>
+                <FileText className="h-4 w-4" aria-hidden /> نامه‌ی {periodFa(k.period)}
+              </button>
+            )}
             {d.can.manage && !o.selfPay && (
               <button onClick={() => setEdit(true)} className={btn.soft}>
                 <Pencil className="h-4 w-4" aria-hidden /> شرایط
@@ -179,6 +247,31 @@ export default function OrgDetail({ id }: { id: string }) {
         </p>
       )}
 
+      {d.aging.some((a) => B(a.amount) > 0n) && (
+        <Card className="p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <Hourglass className="h-4 w-4 text-rose-500" aria-hidden />
+            <p className="text-sm font-black">سن بدهی معوق</p>
+            <span className="text-[11px] text-gray-500">روزهای گذشته از سررسید قسط‌های دریافت‌نشده — روی هر دسته بزنید</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {d.aging.map((a, i) => {
+              const tones = ["border-amber-200 bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200", "border-orange-200 bg-orange-50 text-orange-800 dark:bg-orange-500/10 dark:text-orange-200", "border-rose-200 bg-rose-50 text-rose-800 dark:bg-rose-500/10 dark:text-rose-200", "border-red-300 bg-red-100 text-red-900 dark:bg-red-500/20 dark:text-red-200"];
+              const total = d.aging.reduce((s, x) => s + B(x.amount), 0n);
+              return (
+                <button key={a.key} onClick={() => B(a.amount) > 0n && setAgingOpen(a.key)} disabled={B(a.amount) === 0n} className={`rounded-xl border p-3 text-right transition enabled:hover:shadow disabled:opacity-40 dark:border-white/10 ${tones[i]}`}>
+                  <p className="text-[11px] font-bold">{a.label}</p>
+                  <p className="text-lg font-black tabular-nums">{formatAmount(B(a.amount))}</p>
+                  <p className="text-[10px] font-bold opacity-80">
+                    {faNum(a.people.length)} نفر{total > 0n ? ` · ${faNum(Number((B(a.amount) * 100n) / total))}٪` : ""}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
       <Chips
         value={tab}
         onChange={setTab}
@@ -187,6 +280,8 @@ export default function OrgDetail({ id }: { id: string }) {
           { value: "customers", label: "مشتری‌ها", count: d.customers.length },
           { value: "contracts", label: "خریدها", count: d.contracts.length },
           { value: "settlements", label: "دریافت‌ها", count: d.settlements.filter((s) => !s.voidedAt).length },
+          ...(o.selfPay ? [] : [{ value: "gaps" as const, label: "کسری‌ها", count: d.gaps.length }, { value: "letters" as const, label: "نامه‌ها", count: d.letters.filter((l) => !l.voidedAt).length }]),
+          ...(d.adjustments.length ? [{ value: "adjust" as const, label: "مرجوعی و انتقال", count: d.adjustments.filter((a) => !a.voidedAt).length }] : []),
         ]}
       />
 
@@ -219,6 +314,11 @@ export default function OrgDetail({ id }: { id: string }) {
                       <button onClick={() => setPeriod(m.period)} className={btn.small}>
                         فهرست
                       </button>
+                      {!o.selfPay && B(m.remaining) > 0n && (d.can.manage || d.can.settle) && (
+                        <button onClick={() => setLetter({ period: m.period })} className={btn.small}>
+                          نامه
+                        </button>
+                      )}
                       {d.can.settle && B(m.remaining) > 0n && (
                         <button onClick={() => setSettle(m.period)} className={`${btn.small} !bg-emerald-50 !text-emerald-700 dark:!bg-emerald-500/10`}>
                           ثبت دریافت
@@ -324,6 +424,132 @@ export default function OrgDetail({ id }: { id: string }) {
           <Empty title="هنوز دریافتی از سازمان ثبت نشده" desc="هر ماه که سازمان واریز کرد، «ثبت دریافت از سازمان» را بزنید." />
         ))}
 
+      {tab === "gaps" &&
+        (d.gaps.length ? (
+          <Card className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-sm">
+              <thead className="bg-gray-50 text-[11px] text-gray-500 dark:bg-white/5">
+                <tr>
+                  <th className="px-3 py-2 text-right">ماه</th>
+                  <th className="px-3 py-2 text-right">مشتری</th>
+                  <th className="px-3 py-2 text-left">قابل دریافت</th>
+                  <th className="px-3 py-2 text-left">رسید</th>
+                  <th className="px-3 py-2 text-left">کسری</th>
+                  <th className="px-3 py-2 text-right">دلیل</th>
+                  <th className="px-3 py-2 text-left">معوق امروز</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-white/5">
+                {d.gaps.map((g) => (
+                  <tr key={g.id} onClick={() => setCustomer(g.partyId)} className="cursor-pointer hover:bg-gray-50 dark:hover:bg-white/5">
+                    <td className="px-3 py-2 text-xs">
+                      <p className="font-bold">{periodFa(g.settlement.period)}</p>
+                      <p className="text-[10px] text-gray-400">دریافت {faNum(g.settlement.number)}</p>
+                    </td>
+                    <td className="px-3 py-2 font-bold">{g.name}</td>
+                    <td className="px-3 py-2 text-left tabular-nums text-gray-500">{formatAmount(B(g.expected))}</td>
+                    <td className="px-3 py-2 text-left tabular-nums text-emerald-600">{B(g.received) > 0n ? formatAmount(B(g.received)) : "—"}</td>
+                    <td className="px-3 py-2 text-left font-black tabular-nums text-red-600">{formatAmount(B(g.expected) - B(g.received))}</td>
+                    <td className="px-3 py-2 text-xs">
+                      <Badge tone={g.reason === "UNKNOWN" ? "gray" : g.reason === "QUIT" ? "red" : "amber"}>{g.reasonLabel}</Badge>
+                      {g.note && <span className="mr-1 text-[11px] text-gray-500">{g.note}</span>}
+                    </td>
+                    <td className="px-3 py-2 text-left tabular-nums">{B(g.overdueNow) > 0n ? <span className="font-bold text-red-600">{formatAmount(B(g.overdueNow))}</span> : <span className="text-emerald-600">جبران شد</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="border-t border-gray-100 px-4 py-2 text-[11px] text-gray-500 dark:border-white/5">
+              کسری خودبه‌خود در فهرست و نامه‌ی ماه بعد به‌عنوان «معوق» می‌آید. برای کسی که از سازمان رفته، از پنجره‌ی قراردادش «انتقال مانده به خود مشتری» را بزنید.
+            </p>
+          </Card>
+        ) : (
+          <Empty title="کسری‌ای ثبت نشده" desc="وقتی سازمان برای کسی کمتر از قابل دریافت واریز کند، هنگام ثبت دریافت دلیلش را می‌پرسیم و این‌جا می‌آید." />
+        ))}
+
+      {tab === "letters" &&
+        (d.letters.length ? (
+          <Card className="divide-y divide-gray-100 dark:divide-white/5">
+            {d.letters.map((l) => (
+              <div key={l.id} className={`flex flex-wrap items-center gap-3 px-4 py-3 ${l.voidedAt ? "opacity-50" : ""}`}>
+                <span className="w-14 text-sm font-black tabular-nums text-gray-400">{faNum(l.number)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-black">نامه‌ی اقساط {periodFa(l.period)}</span>
+                  <span className="block text-[11px] text-gray-500">
+                    {formatJalali(new Date(l.date))} · {faNum(l.people)} نفر · {l.createdByName}
+                    {B(l.overdue) > 0n && ` · معوق ${formatAmount(B(l.overdue))}`}
+                    {l.voidedAt && " · باطل"}
+                  </span>
+                </span>
+                <span className="font-black tabular-nums">{formatAmount(B(l.totalGross))}</span>
+                <a href={`/admin/accounting/installment-orgs/letters/${l.id}/print`} target="_blank" rel="noreferrer" className={btn.small}>
+                  <Printer className="h-3.5 w-3.5" aria-hidden /> چاپ
+                </a>
+                {!l.voidedAt && (d.can.manage || d.can.settle) && (
+                  <button onClick={() => setLetter({ id: l.id })} className={btn.small}>
+                    ویرایش
+                  </button>
+                )}
+              </div>
+            ))}
+          </Card>
+        ) : (
+          <Empty title="هنوز نامه‌ای ساخته نشده" desc={`دکمه‌ی «نامه‌ی ${periodFa(k.period)}» بالای صفحه را بزنید؛ متن و جدول خودکار آماده می‌شود.`} />
+        ))}
+
+      {tab === "adjust" && (
+        <Card className="divide-y divide-gray-100 dark:divide-white/5">
+          {d.adjustments.map((a) => (
+            <button key={a.id} onClick={() => setContract(a.contract.id)} className={`flex w-full flex-wrap items-center gap-3 px-4 py-3 text-right hover:bg-gray-50 dark:hover:bg-white/5 ${a.voidedAt ? "opacity-50" : ""}`}>
+              <Badge tone={a.kind === "RETURN" ? "amber" : "blue"}>{ADJ_LABEL[a.kind]}</Badge>
+              <span className="min-w-0 flex-1">
+                <span className="block font-black">
+                  {a.contract.customerName} — قرارداد {faNum(a.contract.number)}
+                </span>
+                <span className="block text-[11px] text-gray-500">
+                  {formatJalali(new Date(a.createdAt))} · {a.createdByName} · {a.reason}
+                  {a.posTicketId && " · از صندوق"}
+                  {a.voidedAt && ` · باطل: ${a.voidReason}`}
+                </span>
+              </span>
+              <span className="text-left">
+                <span className="block font-black tabular-nums">{formatAmount(B(a.gross))}</span>
+                <span className="block text-[10px] text-gray-400">سهم سازمان {formatAmount(B(a.net))}</span>
+              </span>
+            </button>
+          ))}
+        </Card>
+      )}
+
+      {agingOpen && (
+        <Sheet open onClose={() => setAgingOpen(null)} title={`معوق ${d.aging.find((a) => a.key === agingOpen)?.label ?? ""}`}>
+          <div className="space-y-1.5">
+            {(d.aging.find((a) => a.key === agingOpen)?.people ?? []).map((p) => (
+              <button key={p.partyId} onClick={() => setCustomer(p.partyId)} className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-100 px-3 py-2 text-right hover:bg-gray-50 dark:border-white/5 dark:hover:bg-white/5">
+                <span>
+                  <span className="block text-sm font-black">{p.name}</span>
+                  <span className="block text-[11px] text-gray-500">قدیمی‌ترین سررسید {formatJalali(new Date(p.oldest))}</span>
+                </span>
+                <span className="font-black tabular-nums text-red-600">{formatAmount(B(p.amount))}</span>
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
+      {letter && (
+        <LetterSheet
+          orgId={id}
+          period={letter.period}
+          letterId={letter.id}
+          canSettings={d.can.manage}
+          onClose={() => setLetter(null)}
+          onSaved={() => {
+            setLetter(null);
+            setTab("letters");
+            load();
+          }}
+        />
+      )}
       {edit && (
         <OrgForm
           org={o}
@@ -536,6 +762,7 @@ function SettleSheet({
   const [date, setDate] = useState("");
   const [tracking, setTracking] = useState("");
   const [note, setNote] = useState("");
+  const [why, setWhy] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -597,6 +824,7 @@ function SettleSheet({
           rows: Object.entries(amounts)
             .filter(([, v]) => B(v || "0") > 0n)
             .map(([partyId, amount]) => ({ partyId, amount })),
+          gaps: Object.entries(why).map(([partyId, reason]) => ({ partyId, reason })),
         },
       });
       onDone();
@@ -728,11 +956,26 @@ function SettleSheet({
                   const inFile = match?.perParty.find((p) => p.partyId === r.partyId);
                   const v = B(amounts[r.partyId] || "0");
                   const diff = v !== r.toPay;
+                  const short = !org.selfPay && r.toPay > 0n && v < r.toPay;
                   return (
                     <tr key={r.partyId}>
                       <td className="px-3 py-2">
                         <p className="font-bold">{r.name}</p>
                         {r.sub && <p className="text-[10px] text-gray-500">{r.sub}</p>}
+                        {short && (
+                          <select
+                            value={why[r.partyId] ?? "UNKNOWN"}
+                            onChange={(e) => setWhy((w) => ({ ...w, [r.partyId]: e.target.value }))}
+                            className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+                            aria-label={`دلیل کسری ${r.name}`}
+                          >
+                            {Object.entries(GAP_REASONS).map(([k, l]) => (
+                              <option key={k} value={k}>
+                                کسری {formatAmount(r.toPay - v)} — {l}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-left tabular-nums text-gray-500">{formatAmount(r.toPay)}</td>
                       {match && <td className="px-3 py-2 text-left tabular-nums text-gray-500">{inFile ? formatAmount(net(B(inFile.amount))) : "—"}</td>}

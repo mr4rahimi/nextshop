@@ -4090,6 +4090,8 @@ model AccSettings {
   stampImage            String?
   signatureImage        String?
   invoiceFooterNote     String?
+  /// نامه‌ی ماهانه‌ی اقساط سازمانی — `LetterSettings` در lib/accounting/org-letters.ts
+  orgLetter             Json?
   /// ثبت خودکار (فاز ۶): واریز اقساط کارتابل روی کدام صندوق/بانک می‌نشیند
   installmentTreasuryId String?
   /// ثبت خودکار (فاز ۶): تسویه‌ی پورسانت از کدام صندوق/بانک پرداخت می‌شود
@@ -4322,6 +4324,7 @@ enum AccSource {
   PREPAID // پیش‌پرداخت هزینه (سهم ماهانه) و ودیعه (بخش ۳۴.۵)
   VAT // تسویه‌ی فصلی ارزش افزوده و پرداخت به سازمان (بخش ۳۴.۷)
   YEAR_END // تعدیل پایان سال: سود معوق وام و برگشتش، ذخیره‌ی مالیات عملکرد (بخش ۳۴.۷)
+  ORG_INSTALLMENT // اقساط سازمانی: مرجوعی و انتقال مانده به مشتری (docs/plans/org-installments.md بخش ۸)
 }
 
 /// سند حسابداری. ⚠️ فقط از `lib/accounting/ledger/post.ts` نوشته می‌شود —
@@ -6025,6 +6028,8 @@ model AccPosTicket {
   /// اقساط سازمانی: سهم این رسید و سازمان (قرارداد در `AccOrgContract.posTicketId`)
   orgInstallment  BigInt           @default(0)
   orgId           String?
+  /// مرجوعی: سهمی که به‌جای پس دادن پول از مانده‌ی اقساط سازمانی کم شد (AccOrgAdjustment)
+  orgRestored     BigInt           @default(0)
   /// ابطال رسید (همه‌ی فاکتورها، دریافت/پس دادن، کارت اشتراک، بن و کد تخفیف با هم) — فقط مدیر صندوق
   voidedAt        DateTime?
   voidedByName    String?
@@ -6983,8 +6988,11 @@ model AccInstallmentOrg {
   name           String   @unique
   /// شخص حسابداری سازمان — طلب از سازمان (AR) و دریافت‌های ماهانه به نام او
   partyId        String   @unique
-  /// تعداد قسط (ماه)
+  /// تعداد قسط (ماه) — پیش‌فرض صندوق؛ با `monthsMin`/`monthsMax` صندوقدار در همین بازه انتخاب می‌کند
   months         Int      @default(6)
+  /// قسط متغیر: کمترین و بیشترین تعداد قسط مجاز (هر دو خالی = ثابت `months`) — docs/plans/org-installments.md بخش ۸
+  monthsMin      Int?
+  monthsMax      Int?
   /// پورسانت سازمان، صدم درصد (۶٪ = 600) — از مبلغ خرید کم و بقیه قسط می‌شود
   commissionBp   Int      @default(0)
   /// سقف خرید هر نفر: جمع خریدهای اقساطی باز (تسویه‌نشده) همین سازمان؛ خالی = بی‌سقف
@@ -6995,7 +7003,7 @@ model AccInstallmentOrg {
   minPurchase    BigInt?
   /// قسط اول چند ماه بعد از خرید (۱ = ماه بعد)
   firstDueMonths Int      @default(1)
-  /// روز سررسید در هر ماه شمسی (۱ تا ۲۹)
+  /// روز سررسید در هر ماه شمسی (۱ تا ۲۹)؛ ۰ = همان روزِ خرید (مثل وب حساب)
   dueDay         Int      @default(1)
   /// گرد کردن قسط ماهانه (تومان) — اختلاف در قسط آخر
   roundTo        Int      @default(1000)
@@ -7011,11 +7019,16 @@ model AccInstallmentOrg {
   selfPay        Boolean  @default(false)
   /// سند انتقال مانده‌ی اقساط باز وب حساب از مشتری‌ها به این سازمان (با هر ورود دوباره بازسازی می‌شود)
   legacyVoucherId String? @unique
+  /// نامه‌ی ماهانه: گیرنده («مدیر محترم امور مالی …») و متن ویژه‌ی این سازمان (خالی = متن پیش‌فرض تنظیمات نامه)
+  letterRecipient String?
+  letterSubject   String?
+  letterBody      String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   contracts   AccOrgContract[]
   settlements AccOrgSettlement[]
+  letters     AccOrgLetter[]
 }
 
 enum AccOrgContractStatus {
@@ -7062,8 +7075,9 @@ model AccOrgContract {
   createdByName String
   createdAt     DateTime             @default(now())
 
-  org   AccInstallmentOrg   @relation(fields: [orgId], references: [id])
-  items AccOrgInstallment[]
+  org         AccInstallmentOrg   @relation(fields: [orgId], references: [id])
+  items       AccOrgInstallment[]
+  adjustments AccOrgAdjustment[]
 
   @@index([orgId, status])
   @@index([partyId])
@@ -7080,6 +7094,8 @@ model AccOrgInstallment {
   /// دریافت‌شده در نرم‌افزار قبلی (پیش از انتقال)
   legacyPaid   BigInt    @default(0)
   legacyPaidAt DateTime? @db.Date
+  /// مبلغ قسط پیش از کاهش با مرجوعی یا انتقال به مشتری (`AccOrgAdjustment`)؛ خالی = دست نخورده
+  origAmount   BigInt?
 
   contract AccOrgContract         @relation(fields: [contractId], references: [id], onDelete: Cascade)
   lines    AccOrgSettlementLine[]
@@ -7104,8 +7120,92 @@ model AccOrgSettlement {
   voidedAt      DateTime?
   voidReason    String?
 
+  /// قابل دریافتِ همان ماه (قسط ماه + معوق) در لحظه‌ی ثبت — برای گزارش کسری
+  expected      BigInt    @default(0)
+
   org   AccInstallmentOrg      @relation(fields: [orgId], references: [id])
   lines AccOrgSettlementLine[]
+  gaps  AccOrgSettlementGap[]
+
+  @@index([orgId, period])
+}
+
+/// کسری دریافت ماهانه: کسی که سازمان کمتر از قابل دریافتش واریز کرد، با دلیل (docs/plans/org-installments.md بخش ۸)
+model AccOrgSettlementGap {
+  id           String @id @default(cuid())
+  settlementId String
+  partyId      String
+  name         String
+  expected     BigInt
+  received     BigInt
+  /// LEAVE مرخصی بی‌حقوق | TRANSFER انتقال | QUIT ترک کار/بازنشستگی | CAP سقف کسر حقوق | UNKNOWN نامشخص | OTHER
+  reason       String @default("UNKNOWN")
+  note         String?
+
+  settlement AccOrgSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+
+  @@index([settlementId])
+  @@index([partyId])
+}
+
+enum AccOrgAdjustmentKind {
+  RETURN // مرجوعی کالا: مانده‌ی قسط‌ها کم می‌شود (از آخر)
+  TRANSFER // انتقال مانده به خود مشتری (ترک کار، بازنشستگی، …)
+}
+
+/// اصلاح قرارداد اقساط سازمانی: بخشی از مانده از طلب سازمان برداشته و به حساب مشتری برمی‌گردد.
+/// سند: بد AR مشتری (ناخالص)، بس AR سازمان (خالص)، بس کارمزد (پورسانت همان سهم). ⚠️ فقط org-adjust.ts
+model AccOrgAdjustment {
+  id            String               @id @default(cuid())
+  number        Int                  @unique
+  contractId    String
+  kind          AccOrgAdjustmentKind
+  /// سهم ناخالص (طلب مشتری) و خالص (سهم سازمان) که برداشته شد
+  gross         BigInt
+  net           BigInt
+  /// [{ installmentId, amount }] — کاهش هر قسط
+  cuts          Json
+  /// سند خودش (دستی) — یا خالی وقتی در سند «پس دادن مرجوعی» صندوق آمده
+  voucherId     String?              @unique
+  posTicketId   String?
+  /// قرارداد اقساط شخصی که مانده به آن رفت (انتقال)
+  newContractId String?
+  reason        String
+  createdByName String
+  createdAt     DateTime             @default(now())
+  voidedAt      DateTime?
+  voidReason    String?
+
+  contract AccOrgContract @relation(fields: [contractId], references: [id])
+
+  @@index([contractId])
+  @@index([posTicketId])
+}
+
+/// نامه‌ی ماهانه به سازمان (درخواست کسر از حقوق) — اسنپ‌شات جدول همان لحظه، متن ویرایش‌پذیر
+model AccOrgLetter {
+  id            String    @id @default(cuid())
+  number        Int       @unique
+  orgId         String
+  period        String
+  date          DateTime  @db.Date
+  recipient     String
+  subject       String
+  body          String
+  closing       String
+  /// ردیف‌های جدول: [{ name, employeeCode, nationalId, contract, buyDate, total, seq, months, due, overdue, sum }]
+  rows          Json
+  /// جمع کسر از حقوق (ناخالص)، سهم فروشگاه بعد از پورسانت، معوق
+  totalGross    BigInt
+  totalNet      BigInt
+  overdue       BigInt    @default(0)
+  people        Int
+  createdByName String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  voidedAt      DateTime?
+
+  org AccInstallmentOrg @relation(fields: [orgId], references: [id])
 
   @@index([orgId, period])
 }

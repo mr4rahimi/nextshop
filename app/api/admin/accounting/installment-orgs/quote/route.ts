@@ -8,7 +8,7 @@ import { orgQuote } from "@/lib/accounting/org-installments";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** GET ?orgId&partyId&amount — برآورد: پورسانت، قسط ماهانه، جدول، سقف‌ها و ایرادها (صندوق و فاکتور) */
+/** GET ?orgId&partyId&amount[&months] — برآورد: پورسانت، قسط ماهانه، جدول، سقف‌ها و ایرادها (صندوق و فاکتور) */
 export async function GET(req: Request) {
   const g = await orgGuard();
   if (!g.ok) return g.res;
@@ -17,7 +17,8 @@ export async function GET(req: Request) {
     const orgId = u.get("orgId") ?? "";
     const raw = (u.get("amount") ?? "0").replace(/\D/g, "");
     if (!orgId) throw new AccError("سازمان را انتخاب کنید");
-    return NextResponse.json(serialize({ quote: await orgQuote(prisma, orgId, u.get("partyId") || null, BigInt(raw || "0")) }));
+    const m = u.get("months");
+    return NextResponse.json(serialize({ quote: await orgQuote(prisma, orgId, u.get("partyId") || null, BigInt(raw || "0"), undefined, m ? Number(m) : null) }));
   } catch (e) {
     return accErrorResponse(e, "[acc-org-quote]");
   }

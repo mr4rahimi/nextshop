@@ -62,7 +62,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         orgs: await prisma.accInstallmentOrg.findMany({
           where: { isActive: true, selfPay: false },
           orderBy: { name: "asc" },
-          select: { id: true, name: true, months: true, commissionBp: true, requireRef: true, color: true, capPerCustomer: true },
+          select: { id: true, name: true, months: true, monthsMin: true, monthsMax: true, commissionBp: true, requireRef: true, color: true, capPerCustomer: true },
         }),
         cashier: g.access.name,
         serialRequired: !!settings?.serialRequired,

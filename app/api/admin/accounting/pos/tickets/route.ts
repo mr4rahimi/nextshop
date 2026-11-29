@@ -42,7 +42,7 @@ interface Body {
     transfer?: unknown;
     transferTreasuryId?: unknown;
     transferRef?: unknown;
-    org?: { orgId?: unknown; amount?: unknown; employeeCode?: unknown; letterNo?: unknown } | null;
+    org?: { orgId?: unknown; amount?: unknown; months?: unknown; employeeCode?: unknown; letterNo?: unknown } | null;
   };
   tendered?: unknown;
   overrideCredit?: boolean;
@@ -89,6 +89,7 @@ export async function POST(req: Request) {
             ? {
                 orgId: b.pay.org.orgId,
                 amount: toAmount(b.pay.org.amount, "اقساط"),
+                months: b.pay.org.months !== undefined && b.pay.org.months !== null && b.pay.org.months !== "" ? Number(b.pay.org.months) : null,
                 employeeCode: typeof b.pay.org.employeeCode === "string" ? b.pay.org.employeeCode : null,
                 letterNo: typeof b.pay.org.letterNo === "string" ? b.pay.org.letterNo : null,
               }

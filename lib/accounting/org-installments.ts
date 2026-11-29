@@ -25,6 +25,7 @@ import { invoiceOpenAmounts } from "./cash/allocation";
 import { GLOBAL_SEQ, nextNumber } from "./ledger/sequence";
 import { addJalaliMonths } from "./installments-calc";
 import { recalcOrgInstallments } from "./org-installments-hooks";
+import { grossOfNet } from "./org-adjust";
 import { faNum, formatAmount } from "./money";
 import { todayKey } from "./dates";
 import type { Actor } from "./ledger/post";
@@ -56,6 +57,9 @@ export const periodLabel = (period: string) => {
 export interface OrgInput {
   name?: unknown;
   months?: unknown;
+  /** قسط متغیر: بازه‌ی مجاز (هر دو خالی = ثابت) */
+  monthsMin?: unknown;
+  monthsMax?: unknown;
   commissionPct?: unknown;
   capPerCustomer?: unknown;
   capTotal?: unknown;
@@ -70,6 +74,9 @@ export interface OrgInput {
   note?: unknown;
   color?: unknown;
   isActive?: unknown;
+  letterRecipient?: unknown;
+  letterSubject?: unknown;
+  letterBody?: unknown;
 }
 
 const str = (v: unknown, max = 200) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
@@ -96,15 +103,27 @@ export async function saveOrg(tx: Tx, id: string | null, input: OrgInput, actor:
   if (dup) throw new AccError(`سازمانی با نام «${name}» هست`);
   const pct = input.commissionPct !== undefined ? Number(fa2en(String(input.commissionPct || 0))) : (cur?.commissionBp ?? 0) / 100;
   if (!Number.isFinite(pct) || pct < 0 || pct >= 50) throw new AccError("پورسانت سازمان بین ۰ تا ۵۰ درصد");
+  const months = input.months !== undefined ? int(input.months, "تعداد قسط", 1, 60) : cur?.months ?? 6;
+  const optInt = (v: unknown, label: string) => (v === null || v === "" ? null : int(v, label, 1, 60));
+  let monthsMin = input.monthsMin !== undefined ? optInt(input.monthsMin, "کمترین تعداد قسط") : cur?.monthsMin ?? null;
+  let monthsMax = input.monthsMax !== undefined ? optInt(input.monthsMax, "بیشترین تعداد قسط") : cur?.monthsMax ?? null;
+  if ((monthsMin === null) !== (monthsMax === null)) throw new AccError("برای قسط متغیر هر دو عدد «از» و «تا» را بنویسید");
+  if (monthsMin !== null && monthsMax !== null) {
+    if (monthsMin > monthsMax) throw new AccError("کمترین تعداد قسط از بیشترین بزرگ‌تر است");
+    if (months < monthsMin || months > monthsMax) throw new AccError(`تعداد قسط پیش‌فرض (${faNum(months)}) باید بین ${faNum(monthsMin)} و ${faNum(monthsMax)} باشد`);
+    if (monthsMin === monthsMax) monthsMin = monthsMax = null;
+  }
   const data = {
     name,
-    months: input.months !== undefined ? int(input.months, "تعداد قسط", 1, 60) : cur?.months ?? 6,
+    months,
+    monthsMin,
+    monthsMax,
     commissionBp: Math.round(pct * 100),
     capPerCustomer: input.capPerCustomer !== undefined ? money(input.capPerCustomer, "سقف خرید هر نفر") : cur?.capPerCustomer ?? null,
     capTotal: input.capTotal !== undefined ? money(input.capTotal, "سقف کل") : cur?.capTotal ?? null,
     minPurchase: input.minPurchase !== undefined ? money(input.minPurchase, "حداقل خرید") : cur?.minPurchase ?? null,
     firstDueMonths: input.firstDueMonths !== undefined ? int(input.firstDueMonths, "قسط اول (ماه بعد)", 0, 12) : cur?.firstDueMonths ?? 1,
-    dueDay: input.dueDay !== undefined ? int(input.dueDay, "روز سررسید", 1, 29) : cur?.dueDay ?? 1,
+    dueDay: input.dueDay !== undefined ? int(input.dueDay, "روز سررسید", 0, 29) : cur?.dueDay ?? 1,
     roundTo: input.roundTo !== undefined ? int(input.roundTo || 0, "گرد کردن", 0, 1_000_000) : cur?.roundTo ?? 1000,
     requireRef: typeof input.requireRef === "boolean" ? input.requireRef : cur?.requireRef ?? true,
     contractNo: input.contractNo !== undefined ? str(input.contractNo, 80) : cur?.contractNo ?? null,
@@ -113,6 +132,9 @@ export async function saveOrg(tx: Tx, id: string | null, input: OrgInput, actor:
     note: input.note !== undefined ? str(input.note, 1000) : cur?.note ?? null,
     color: input.color !== undefined ? (typeof input.color === "string" && /^#[0-9a-fA-F]{6}$/.test(input.color) ? input.color : null) : cur?.color ?? null,
     isActive: typeof input.isActive === "boolean" ? input.isActive : cur?.isActive ?? true,
+    letterRecipient: input.letterRecipient !== undefined ? str(input.letterRecipient, 300) : cur?.letterRecipient ?? null,
+    letterSubject: input.letterSubject !== undefined ? str(input.letterSubject, 300) : cur?.letterSubject ?? null,
+    letterBody: input.letterBody !== undefined ? str(input.letterBody, 5000) : cur?.letterBody ?? null,
   };
   if (cur) {
     if (name !== cur.name) await tx.accParty.update({ where: { id: cur.partyId }, data: { name } });
@@ -130,8 +152,14 @@ export async function saveOrg(tx: Tx, id: string | null, input: OrgInput, actor:
 
 // ───────────────────────── برآورد فروش ─────────────────────────
 
+/** بازه‌ی مجاز تعداد قسط: ثابت ← [months, months] */
+export const monthsRange = (o: Pick<AccInstallmentOrg, "months" | "monthsMin" | "monthsMax">) =>
+  o.monthsMin && o.monthsMax ? { min: o.monthsMin, max: o.monthsMax, variable: true } : { min: o.months, max: o.months, variable: false };
+
 export interface OrgQuote {
-  org: { id: string; name: string; months: number; commissionBp: number; requireRef: boolean; color: string | null };
+  org: { id: string; name: string; months: number; monthsMin: number; monthsMax: number; commissionBp: number; requireRef: boolean; color: string | null };
+  /** تعداد قسط همین خرید (انتخاب صندوقدار یا پیش‌فرض سازمان) */
+  months: number;
   amount: bigint;
   commission: bigint;
   net: bigint;
@@ -145,29 +173,38 @@ export interface OrgQuote {
   problems: string[];
 }
 
-/** جدول اقساط: قسط اول = ماه خرید + firstDueMonths، روز dueDay؛ گرد کردن و اختلاف در قسط آخر */
-export function orgSchedule(org: Pick<AccInstallmentOrg, "months" | "firstDueMonths" | "dueDay" | "roundTo">, net: bigint, saleDay: Date) {
+/**
+ * جدول اقساط: قسط اول = ماه خرید + firstDueMonths، روز dueDay (۰ = همان روزِ خرید، مثل وب حساب)؛
+ * گرد کردن و اختلاف در قسط آخر. `months` = تعداد قسط همین خرید (پیش‌فرض سازمان).
+ */
+export function orgSchedule(org: Pick<AccInstallmentOrg, "months" | "firstDueMonths" | "dueDay" | "roundTo">, net: bigint, saleDay: Date, months: number = org.months) {
   const j = toJalali(saleDay);
   const total = j.year * 12 + (j.month - 1) + org.firstDueMonths;
   const y = Math.floor(total / 12);
   const m = (total % 12) + 1;
-  const first = fromJalali(y, m, Math.min(org.dueDay, jalaliMonthLength(y, m)))!;
-  const n = BigInt(org.months);
+  const first = org.dueDay > 0 ? fromJalali(y, m, Math.min(org.dueDay, jalaliMonthLength(y, m)))! : null;
+  const dueOf = (i: number) => (first ? (i === 0 ? first : addJalaliMonths(first, i)) : addJalaliMonths(saleDay, org.firstDueMonths + i));
+  const n = BigInt(months);
   const round = BigInt(Math.max(1, org.roundTo));
   let each = net / n;
   each = (each / round) * round;
   if (each <= 0n) each = net / n;
-  const rows = Array.from({ length: org.months }, (_, i) => ({ seq: i + 1, dueDate: i === 0 ? first : addJalaliMonths(first, i), amount: each }));
+  const rows = Array.from({ length: months }, (_, i) => ({ seq: i + 1, dueDate: dueOf(i), amount: each }));
   rows[rows.length - 1].amount = net - each * (n - 1n);
   return rows;
 }
 
 const commissionOf = (amount: bigint, bp: number) => (amount * BigInt(bp) + 5_000n) / 10_000n;
 
-export async function orgQuote(db: Db, orgId: string, partyId: string | null, amount: bigint, saleDay: Date = todayKey()): Promise<OrgQuote> {
+export async function orgQuote(db: Db, orgId: string, partyId: string | null, amount: bigint, saleDay: Date = todayKey(), monthsWanted?: number | null): Promise<OrgQuote> {
   const org = await db.accInstallmentOrg.findUnique({ where: { id: orgId } });
   if (!org) throw new AccError("سازمان اقساط پیدا نشد", 404);
   const problems: string[] = [];
+  const range = monthsRange(org);
+  const months = monthsWanted ?? org.months;
+  if (!Number.isInteger(months) || months < range.min || months > range.max) {
+    problems.push(range.variable ? `تعداد قسط «${org.name}» از ${faNum(range.min)} تا ${faNum(range.max)} است` : `«${org.name}» فقط ${faNum(org.months)} قسط دارد`);
+  }
   if (!org.isActive) problems.push(`قرارداد «${org.name}» غیرفعال است`);
   if (org.selfPay) problems.push(`«${org.name}» فقط سابقه‌ی اقساط شخصی وب حساب است؛ برای فروش قسطی تازه سازمان را انتخاب کنید یا اقساط فاکتور را بزنید`);
   if (!partyId) problems.push("برای خرید اقساطی مشتری (کارمند معرفی‌شده) را انتخاب کنید");
@@ -192,9 +229,11 @@ export async function orgQuote(db: Db, orgId: string, partyId: string | null, am
   const orgUsed = BigInt(rem[0]?.s ?? 0);
   const orgAvail = org.capTotal ? (org.capTotal > orgUsed ? org.capTotal - orgUsed : 0n) : null;
   if (orgAvail !== null && net > orgAvail) problems.push(`سقف اعتبار کل «${org.name}» پر است (باقی ${formatAmount(orgAvail)} تومان)`);
-  const schedule = amount > 0n && net > 0n ? orgSchedule(org, net, saleDay) : [];
+  const okMonths = Number.isInteger(months) && months >= 1 && months <= 60;
+  const schedule = amount > 0n && net > 0n && okMonths ? orgSchedule(org, net, saleDay, months) : [];
   return {
-    org: { id: org.id, name: org.name, months: org.months, commissionBp: org.commissionBp, requireRef: org.requireRef, color: org.color },
+    org: { id: org.id, name: org.name, months: org.months, monthsMin: range.min, monthsMax: range.max, commissionBp: org.commissionBp, requireRef: org.requireRef, color: org.color },
+    months,
     amount,
     commission,
     net,
@@ -209,6 +248,8 @@ export async function orgQuote(db: Db, orgId: string, partyId: string | null, am
 export interface OrgSaleInput {
   orgId: string;
   amount: bigint;
+  /** تعداد قسط (سازمان قسط متغیر)؛ خالی = پیش‌فرض سازمان */
+  months?: number | null;
   employeeCode?: string | null;
   letterNo?: string | null;
   note?: string | null;
@@ -219,7 +260,7 @@ const cleanRef = (v: string | null | undefined) => (v ? fa2en(v).trim().slice(0,
 /** پیش از ساخت دریافت: همه‌ی شرط‌ها + ردیف روش پرداخت */
 export async function prepareOrgSale(tx: Tx, partyId: string | null, input: OrgSaleInput, day: Date) {
   await tx.$queryRaw`SELECT id FROM "AccInstallmentOrg" WHERE id = ${input.orgId} FOR UPDATE`;
-  const q = await orgQuote(tx, input.orgId, partyId, input.amount, day);
+  const q = await orgQuote(tx, input.orgId, partyId, input.amount, day, input.months ?? null);
   if (q.problems.length) throw new AccError(q.problems[0]);
   const employeeCode = cleanRef(input.employeeCode);
   const letterNo = cleanRef(input.letterNo);
@@ -261,7 +302,7 @@ export async function createContract(
       commissionBp: prep.q.org.commissionBp,
       commission: prep.q.commission,
       net: prep.q.net,
-      months: prep.q.org.months,
+      months: prep.q.months,
       firstDue: prep.q.schedule[0].dueDate,
       note: ctx.note ?? null,
       createdByName: actor.name,
@@ -301,6 +342,9 @@ export async function voidContract(tx: Tx, id: string, reason: string, actor: Ac
   const c = await tx.accOrgContract.findUnique({ where: { id } });
   if (!c) throw new AccError("قرارداد پیدا نشد", 404);
   if (c.status === "VOID") return c;
+  if (await tx.accOrgAdjustment.count({ where: { contractId: c.id, voidedAt: null } })) {
+    throw new AccError("این قرارداد مرجوعی یا انتقال مانده دارد؛ اول آن اصلاحیه را باطل کنید", 409);
+  }
   if (!c.moneyDocId) {
     // قرارداد منتقل‌شده از وب حساب: بی دریافت پنل ← باطل و سند انتقال سازمان بازسازی (مانده به مشتری برمی‌گردد)
     if (!reason.trim()) throw new AccError("دلیل ابطال را بنویسید");
@@ -330,7 +374,19 @@ export interface SettlementInput {
   fileName?: string | null;
   /** مبلغ هر مشتری — روی قسط‌های باز همان مشتری (قدیمی‌ترین اول) می‌نشیند */
   rows: { partyId: string; amount: bigint }[];
+  /** دلیل کسری کسانی که کمتر از قابل دریافت آمده‌اند (بی دلیل = نامشخص) */
+  gaps?: { partyId: string; reason?: string | null; note?: string | null }[];
 }
+
+export const GAP_REASONS: Record<string, string> = {
+  UNKNOWN: "نامشخص",
+  LEAVE: "مرخصی بی‌حقوق",
+  CAP: "سقف کسر حقوق پر بود",
+  TRANSFER: "انتقال به اداره‌ی دیگر",
+  QUIT: "ترک کار یا بازنشستگی",
+  LATER: "ماه بعد کسر می‌شود",
+  OTHER: "دیگر",
+};
 
 export async function createSettlement(tx: Tx, input: SettlementInput, actor: Actor) {
   const org = await tx.accInstallmentOrg.findUnique({ where: { id: input.orgId } });
@@ -343,6 +399,8 @@ export async function createSettlement(tx: Tx, input: SettlementInput, actor: Ac
   if (parties.length !== rows.length) throw new AccError("یک مشتری دو بار آمده");
   // قسط‌های باز هر مشتری در همین سازمان (قفل)
   await tx.$queryRaw`SELECT id FROM "AccInstallmentOrg" WHERE id = ${org.id} FOR UPDATE`;
+  // قابل دریافت همین ماه پیش از این دریافت — برای گزارش کسری
+  const before = org.selfPay ? null : await periodList(tx, org.id, input.period);
   const items = await tx.accOrgInstallment.findMany({
     where: { contract: { orgId: org.id, status: "ACTIVE", partyId: { in: parties } } },
     include: { contract: { select: { partyId: true, customerName: true } } },
@@ -385,12 +443,23 @@ export async function createSettlement(tx: Tx, input: SettlementInput, actor: Ac
     actor,
   );
   const number = await nextNumber(tx, GLOBAL_SEQ, "org:settlement", 1);
+  const got = new Map(rows.map((r) => [r.partyId, r.amount]));
+  const why = new Map((input.gaps ?? []).map((g) => [g.partyId, g]));
+  const gaps = (before?.rows ?? [])
+    .filter((r) => r.toPay > 0n && (got.get(r.partyId) ?? 0n) < r.toPay)
+    .map((r) => {
+      const w = why.get(r.partyId);
+      const reason = w?.reason && GAP_REASONS[w.reason] ? w.reason : "UNKNOWN";
+      return { partyId: r.partyId, name: r.name, expected: r.toPay, received: got.get(r.partyId) ?? 0n, reason, note: w?.note?.trim().slice(0, 300) || null };
+    });
   const st = await tx.accOrgSettlement.create({
     data: {
       number,
       orgId: org.id,
       period: input.period,
       amount: total,
+      expected: before?.toPay ?? 0n,
+      gaps: { create: gaps },
       moneyDocId: doc.id,
       note: input.note?.trim() || null,
       fileName: input.fileName ?? null,
@@ -429,6 +498,21 @@ async function openItems(db: Db, orgIds: string[]) {
   });
 }
 
+// ── سن بدهی: معوق‌ها بر حسب روزِ گذشته از سررسید ──
+export const AGING = [
+  { key: "d30", label: "۱ تا ۳۰ روز", from: 1, to: 30 },
+  { key: "d60", label: "۳۱ تا ۶۰ روز", from: 31, to: 60 },
+  { key: "d90", label: "۶۱ تا ۹۰ روز", from: 61, to: 90 },
+  { key: "d90p", label: "بیش از ۹۰ روز", from: 91, to: Infinity },
+] as const;
+export type AgingKey = (typeof AGING)[number]["key"];
+export const agingKey = (dueDate: Date, today: Date): AgingKey | null => {
+  const days = Math.floor((today.getTime() - dueDate.getTime()) / 86_400_000);
+  if (days < 1) return null;
+  return AGING.find((b) => days >= b.from && days <= b.to)!.key;
+};
+const emptyAging = () => ({ d30: 0n, d60: 0n, d90: 0n, d90p: 0n }) as Record<AgingKey, bigint>;
+
 /** کاشی هر سازمان: بدهی کل، قسط این ماه، معوق، مشتری فعال */
 export async function orgSummaries(db: Db) {
   const orgs = await db.accInstallmentOrg.findMany({ orderBy: [{ isActive: "desc" }, { name: "asc" }] });
@@ -441,10 +525,16 @@ export async function orgSummaries(db: Db) {
     let thisMonth = 0n;
     let thisMonthPaid = 0n;
     let overdue = 0n;
+    const aging = emptyAging();
+    const today = todayKey();
     const active = new Set<string>();
     for (const i of mine) {
       const rest = i.amount - i.paid;
       debt += rest;
+      if (rest > 0n) {
+        const a = agingKey(i.dueDate, today);
+        if (a) aging[a] += rest;
+      }
       if (rest > 0n) active.add(i.contract.partyId);
       if (i.dueDate >= start && i.dueDate < end) {
         thisMonth += i.amount;
@@ -452,7 +542,7 @@ export async function orgSummaries(db: Db) {
       }
       if (i.dueDate < start) overdue += rest;
     }
-    return { ...o, stats: { debt, thisMonth, thisMonthPaid, overdue, customers: active.size, period: thisPeriod } };
+    return { ...o, stats: { debt, thisMonth, thisMonthPaid, overdue, aging, customers: active.size, period: thisPeriod } };
   });
 }
 
@@ -496,6 +586,8 @@ export async function orgDetail(db: Db, orgId: string) {
   let overdue = 0n;
   let commission = 0n;
   let sales = 0n;
+  const aging = emptyAging();
+  const agingPeople = new Map<string, { partyId: string; name: string; bucket: AgingKey; amount: bigint; oldest: Date }>();
   for (const c of contracts) {
     if (c.status === "VOID") continue;
     sales += c.total;
@@ -523,6 +615,21 @@ export async function orgDetail(db: Db, orgId: string) {
         cu.overdue += rest;
         overdue += rest;
       }
+      const ak = rest > 0n ? agingKey(i.dueDate, today) : null;
+      if (ak) {
+        aging[ak] += rest;
+        // هر نفر در قدیمی‌ترین دسته‌اش (برای پنجره‌ی جزئیات)
+        const key = `${c.partyId}`;
+        const cur = agingPeople.get(key);
+        if (!cur) agingPeople.set(key, { partyId: c.partyId, name: c.customerName, bucket: ak, amount: rest, oldest: i.dueDate });
+        else {
+          cur.amount += rest;
+          if (i.dueDate < cur.oldest) {
+            cur.oldest = i.dueDate;
+            cur.bucket = ak;
+          }
+        }
+      }
       if (rest > 0n && (!cu.nextDue || i.dueDate < cu.nextDue)) cu.nextDue = i.dueDate;
       if (periodOf(i.dueDate) === thisPeriod) cu.monthly += i.amount;
     }
@@ -541,6 +648,21 @@ export async function orgDetail(db: Db, orgId: string) {
     }));
   const ledger = await db.accVoucherLine.aggregate({ where: { partyId: org.partyId, isVoid: false, account: { systemKey: "AR" } }, _sum: { debit: true, credit: true } });
   const thisMonth = monthRows.find((m) => m.period === thisPeriod);
+  const [gaps, adjustments, letters] = await Promise.all([
+    db.accOrgSettlementGap.findMany({
+      where: { settlement: { orgId, voidedAt: null } },
+      include: { settlement: { select: { id: true, number: true, period: true, createdAt: true } } },
+      orderBy: [{ settlement: { period: "desc" } }, { name: "asc" }],
+      take: 1000,
+    }),
+    db.accOrgAdjustment.findMany({ where: { contract: { orgId } }, include: { contract: { select: { id: true, number: true, customerName: true } } }, orderBy: { createdAt: "desc" }, take: 300 }),
+    db.accOrgLetter.findMany({
+      where: { orgId },
+      orderBy: { createdAt: "desc" },
+      take: 120,
+      select: { id: true, number: true, period: true, date: true, totalGross: true, totalNet: true, overdue: true, people: true, createdByName: true, createdAt: true, voidedAt: true },
+    }),
+  ]);
   return {
     org,
     kpi: {
@@ -556,6 +678,41 @@ export async function orgDetail(db: Db, orgId: string) {
       ledgerBalance: org.selfPay ? debt : (ledger._sum.debit ?? 0n) - (ledger._sum.credit ?? 0n),
       period: thisPeriod,
     },
+    aging: AGING.map((b) => ({
+      key: b.key,
+      label: b.label,
+      amount: aging[b.key],
+      people: [...agingPeople.values()].filter((p) => p.bucket === b.key).sort((a, z) => (z.amount > a.amount ? 1 : z.amount < a.amount ? -1 : 0)),
+    })),
+    gaps: gaps.map((g) => ({
+      id: g.id,
+      partyId: g.partyId,
+      name: g.name,
+      expected: g.expected,
+      received: g.received,
+      reason: g.reason,
+      reasonLabel: GAP_REASONS[g.reason] ?? g.reason,
+      note: g.note,
+      settlement: g.settlement,
+      remaining: customers.get(g.partyId)?.remaining ?? 0n,
+      overdueNow: customers.get(g.partyId)?.overdue ?? 0n,
+    })),
+    adjustments: adjustments.map((a) => ({
+      id: a.id,
+      number: a.number,
+      kind: a.kind,
+      gross: a.gross,
+      net: a.net,
+      reason: a.reason,
+      createdByName: a.createdByName,
+      createdAt: a.createdAt,
+      voidedAt: a.voidedAt,
+      voidReason: a.voidReason,
+      posTicketId: a.posTicketId,
+      newContractId: a.newContractId,
+      contract: a.contract,
+    })),
+    letters,
     months: monthRows,
     customers: [...customers.values()].sort((a, b) => (b.remaining > a.remaining ? 1 : b.remaining < a.remaining ? -1 : a.name.localeCompare(b.name))),
     contracts: contracts.map((c) => ({
@@ -599,7 +756,7 @@ export async function periodList(db: Db, orgId: string, period: string) {
       if (i.dueDate >= start && i.dueDate < end) {
         r.due += i.amount;
         // کسر از حقوق کارمند (پیش از پورسانت سازمان) — هم‌نسبت مبلغ خرید به مبلغ قسطی
-        r.dueGross += c.net > 0n ? (i.amount * c.total + c.net / 2n) / c.net : i.amount;
+        r.dueGross += grossOfNet(i.amount, c.commissionBp);
         r.duePaid += i.paid;
         touched = true;
       } else if (i.dueDate < start && rest > 0n) {
@@ -647,7 +804,11 @@ export async function partyContracts(db: Db, partyId: string) {
 export async function contractDetail(db: Db, id: string) {
   const c = await db.accOrgContract.findUnique({
     where: { id },
-    include: { items: { orderBy: { seq: "asc" }, include: { lines: { include: { settlement: { select: { number: true, period: true, createdAt: true, voidedAt: true } } } } } }, org: true },
+    include: {
+      items: { orderBy: { seq: "asc" }, include: { lines: { include: { settlement: { select: { number: true, period: true, createdAt: true, voidedAt: true } } } } } },
+      org: true,
+      adjustments: { orderBy: { createdAt: "desc" } },
+    },
   });
   if (!c) throw new AccError("قرارداد پیدا نشد", 404);
   const [inv, ticket] = await Promise.all([

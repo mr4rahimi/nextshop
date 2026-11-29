@@ -28,3 +28,5 @@ export async function orgGuard(perms: string[] = ORG_VIEW): Promise<OrgGuard> {
 
 export const MANAGE_ORG = ["ACC_SETTINGS", "ACC_POS_MANAGE"];
 export const SETTLE_ORG = ["ACC_TREASURY"];
+/** نامه‌ی ماهانه: تعریف سازمان یا خزانه‌داری */
+export const LETTER_ORG = ["ACC_SETTINGS", "ACC_POS_MANAGE", "ACC_TREASURY"];

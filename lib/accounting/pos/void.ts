@@ -21,6 +21,7 @@ import { voidInvoice } from "../invoices/service";
 import { undoTicketGifts } from "../gift-cards";
 import { faNum } from "../money";
 import { reverseClubRows } from "../club-liability";
+import { undoTicketAdjustments } from "../org-adjust";
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof prisma;
@@ -77,6 +78,8 @@ export async function voidTicket(tx: Tx, id: string, reason: string, actor: Acto
   const why = `ابطال رسید صندوق ${faNum(t.number)}: ${r}`;
 
   if (t.receiptDocId) await voidMoneyDoc(tx, t.receiptDocId, why, actor);
+  // مرجوعیِ اقساطی: قسط‌های کم‌شده برمی‌گردند (سهم سندشان در همان سند پس دادن است)
+  await undoTicketAdjustments(tx, t.id, why, actor);
   if (t.refundVoucherId) await voidVoucher(tx, t.refundVoucherId, why, actor, { fromSource: true });
 
   await undoTicketGifts(tx, t.id, r, actor);

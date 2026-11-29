@@ -8,20 +8,28 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Building2, ChevronLeft, History, Plus, Users } from "lucide-react";
+import { AlertTriangle, Building2, ChevronLeft, FileText, History, Plus, Users } from "lucide-react";
 import { faNum, formatAmount } from "@/lib/accounting/money";
 import { api, btn, Card, ErrorText, PageHeader, Stat } from "../ui";
 import { B, OrgForm, Progress, Terms, orgColor, periodFa, type Org } from "./shared";
+import { LetterSettingsSheet } from "./OrgLetters";
 
 interface Row extends Org {
-  stats: { debt: string; thisMonth: string; thisMonthPaid: string; overdue: string; customers: number; period: string };
+  stats: { debt: string; thisMonth: string; thisMonthPaid: string; overdue: string; customers: number; period: string; aging: Record<"d30" | "d60" | "d90" | "d90p", string> };
 }
+const AGING = [
+  { k: "d30", l: "۱–۳۰ روز", c: "#f59e0b" },
+  { k: "d60", l: "۳۱–۶۰", c: "#f97316" },
+  { k: "d90", l: "۶۱–۹۰", c: "#e11d48" },
+  { k: "d90p", l: "+۹۰", c: "#991b1b" },
+] as const;
 
 export default function OrgHub() {
   const router = useRouter();
   const [d, setD] = useState<{ orgs: Row[]; can: { manage: boolean; settle: boolean } } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState(false);
+  const [letterSettings, setLetterSettings] = useState(false);
   const load = useCallback(
     () =>
       api<NonNullable<typeof d>>("/api/admin/accounting/installment-orgs")
@@ -44,6 +52,9 @@ export default function OrgHub() {
         actions={
           d?.can.manage && (
             <>
+              <button onClick={() => setLetterSettings(true)} className={btn.soft}>
+                <FileText className="h-4 w-4" aria-hidden /> تنظیمات نامه
+              </button>
               <Link href="/admin/accounting/installment-orgs/legacy" className={btn.soft}>
                 <History className="h-4 w-4" aria-hidden /> انتقال از وب حساب
               </Link>
@@ -123,6 +134,27 @@ export default function OrgHub() {
                       </p>
                     </div>
                   )}
+                  {overdue > 0n && (
+                    <div className="mt-3" title="سن بدهی معوق">
+                      <div className="flex h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">
+                        {AGING.map((a) => {
+                          const v = B(o.stats.aging?.[a.k] ?? "0");
+                          return v > 0n ? <span key={a.k} style={{ width: `${Number((v * 1000n) / overdue) / 10}%`, background: a.c }} /> : null;
+                        })}
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-x-2 text-[10px] font-bold text-gray-500">
+                        {AGING.map((a) => {
+                          const v = B(o.stats.aging?.[a.k] ?? "0");
+                          return v > 0n ? (
+                            <span key={a.k} className="inline-flex items-center gap-1">
+                              <span className="h-1.5 w-1.5 rounded-full" style={{ background: a.c }} />
+                              {a.l}: {formatAmount(v)}
+                            </span>
+                          ) : null;
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <div className="mt-3 flex flex-wrap items-center gap-3 text-xs font-bold text-gray-500">
                     <span className="inline-flex items-center gap-1">
                       <Users className="h-3.5 w-3.5" aria-hidden /> {faNum(o.stats.customers)} مشتری
@@ -139,6 +171,7 @@ export default function OrgHub() {
           })}
         </div>
       )}
+      {letterSettings && <LetterSettingsSheet onClose={() => setLetterSettings(false)} onSaved={() => setLetterSettings(false)} />}
       {form && (
         <OrgForm
           org={null}

@@ -47,6 +47,9 @@ export async function onMoneyDocVoid(tx: Tx, moneyDocId: string, reason: string,
   if (c && c.status !== "VOID") {
     const paid = c.items.reduce((s, x) => s + x.paid - x.legacyPaid, 0n);
     if (paid > 0n) throw new AccError(`از قرارداد اقساط ${faNum(c.number)} قسط دریافت شده؛ اول دریافت‌های سازمان را اصلاح کنید`, 409);
+    if (await tx.accOrgAdjustment.count({ where: { contractId: c.id, voidedAt: null } })) {
+      throw new AccError(`قرارداد اقساط ${faNum(c.number)} مرجوعی یا انتقال مانده دارد؛ اول آن اصلاحیه را باطل کنید`, 409);
+    }
     await tx.accOrgContract.update({ where: { id: c.id }, data: { status: "VOID", voidReason: `${reason} — ${actor.name}` } });
   }
   const st = await tx.accOrgSettlement.findUnique({ where: { moneyDocId }, include: { lines: true } });

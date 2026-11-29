@@ -155,7 +155,7 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
   const [q, setQ] = useState("");
   const [scanning, setScanning] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
-  const [quote, setQuote] = useState<{ saleTotal: string; returnTotal: string; net: string; clubRestored?: string; giftRestored?: string } | null>(null);
+  const [quote, setQuote] = useState<{ saleTotal: string; returnTotal: string; net: string; clubRestored?: string; giftRestored?: string; orgRestored?: string } | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
@@ -263,6 +263,7 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
   const retTotal = hasRet && quote ? B(quote.returnTotal) : retApprox;
   const clubRestored = hasRet && quote?.clubRestored ? B(quote.clubRestored) : 0n;
   const giftRestored = hasRet && quote?.giftRestored ? B(quote.giftRestored) : 0n;
+  const orgRestored = hasRet && quote?.orgRestored ? B(quote.orgRestored) : 0n;
   const net = hasRet && quote ? B(quote.net) : saleTotal - retTotal;
   // سهم هر بن: به ترتیب اسکن، تا مبلغ قابل پرداخت؛ بنی که حداقل خریدش نرسیده صفر
   const giftUses = useMemo(() => {
@@ -501,7 +502,7 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
           transfer: p.transfer.toString(),
           transferTreasuryId: p.transferTreasuryId,
           transferRef: p.transferRef,
-          org: p.org ? { orgId: p.org.orgId, amount: p.org.amount.toString(), employeeCode: p.org.employeeCode, letterNo: p.org.letterNo } : null,
+          org: p.org ? { orgId: p.org.orgId, amount: p.org.amount.toString(), months: p.org.months, employeeCode: p.org.employeeCode, letterNo: p.org.letterNo } : null,
         }, clubSpend: p.club.toString(), tendered: p.tendered?.toString() ?? null, overrideCredit: override, discountApproval: approval },
       });
       const t = r.ticket;
@@ -1004,6 +1005,12 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
               <div className="mt-1 flex justify-between text-xs font-bold text-violet-700 dark:text-violet-300">
                 <span>از مرجوعی، برگشت به بن کارت</span>
                 <span className="tabular-nums">{formatAmount(giftRestored)}</span>
+              </div>
+            )}
+            {orgRestored > 0n && (
+              <div className="mt-1 flex justify-between text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                <span>از مرجوعی، کم از اقساط سازمانی (نقد پس داده نمی‌شود)</span>
+                <span className="tabular-nums">{formatAmount(orgRestored)}</span>
               </div>
             )}
             {giftUses.map((g) => (

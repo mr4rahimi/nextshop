@@ -10,7 +10,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, Banknote, Building2, CreditCard, Printer, X } from "lucide-react";
 import { api } from "../ui";
-import { amountToWords } from "@/lib/accounting/money";
+import { amountToWords, faNum } from "@/lib/accounting/money";
+import { MonthsPicker, monthsText } from "../org-installments/shared";
 import { B, BigAmount, Kbd, abs, formatAmount, local } from "./shared";
 
 export interface PayResult {
@@ -22,7 +23,7 @@ export interface PayResult {
   transferTreasuryId: string | null;
   transferRef: string | null;
   /** اقساط سازمانی (docs/plans/org-installments.md) */
-  org: { orgId: string; amount: bigint; employeeCode: string | null; letterNo: string | null } | null;
+  org: { orgId: string; amount: bigint; months: number | null; employeeCode: string | null; letterNo: string | null } | null;
   /** null = باقی نقد (`"rest"`) */
   cash: bigint | null;
   /** از اعتبار کارت اشتراک */
@@ -38,6 +39,8 @@ export interface PayOrg {
   id: string;
   name: string;
   months: number;
+  monthsMin?: number | null;
+  monthsMax?: number | null;
   commissionBp: number;
   requireRef: boolean;
   color: string | null;
@@ -136,20 +139,25 @@ export default function PaySheet({
   const [quote, setQuote] = useState<{ key: string; q: OrgQuote | null; error?: string } | null>(null);
   const org = orgs.find((o) => o.id === orgId) ?? null;
   const orgB = canOrg && org ? B(orgAmt) : 0n;
-  const quoteKey = `${orgId}:${partyId}:${orgB}`;
+  // قسط متغیر: صندوقدار تعداد را انتخاب می‌کند (پیش‌فرض سازمان)
+  const [monthsPick, setMonthsPick] = useState<Record<string, number>>({});
+  const orgVariable = !!(org?.monthsMin && org?.monthsMax);
+  const orgMonths = org ? monthsPick[org.id] ?? org.months : 0;
+  const quoteKey = `${orgId}:${partyId}:${orgB}:${orgMonths}`;
   useEffect(() => {
     if (!orgId || orgB <= 0n) return;
     let live = true;
+    const key = `${orgId}:${partyId}:${orgB}:${orgMonths}`;
     const t = setTimeout(() => {
-      api<{ quote: OrgQuote }>(`/api/admin/accounting/installment-orgs/quote?orgId=${orgId}&partyId=${partyId ?? ""}&amount=${orgB}`)
-        .then((r) => live && setQuote({ key: `${orgId}:${partyId}:${orgB}`, q: r.quote }))
-        .catch((e) => live && setQuote({ key: `${orgId}:${partyId}:${orgB}`, q: null, error: e instanceof Error ? e.message : "برآورد نشد" }));
+      api<{ quote: OrgQuote }>(`/api/admin/accounting/installment-orgs/quote?orgId=${orgId}&partyId=${partyId ?? ""}&amount=${orgB}&months=${orgMonths}`)
+        .then((r) => live && setQuote({ key, q: r.quote }))
+        .catch((e) => live && setQuote({ key, q: null, error: e instanceof Error ? e.message : "برآورد نشد" }));
     }, 250);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [orgId, partyId, orgB]);
+  }, [orgId, partyId, orgB, orgMonths]);
   const oq = quote?.key === quoteKey ? quote : null;
   const orgProblem = org && orgB > 0n
     ? !partyId
@@ -196,7 +204,7 @@ export default function PaySheet({
       transfer: transferB,
       transferTreasuryId: transferB > 0n ? account : null,
       transferRef: transferB > 0n && ref.trim() ? ref.trim() : null,
-      org: orgB > 0n && org ? { orgId: org.id, amount: orgB, employeeCode: empCode.trim() || null, letterNo: letterNo.trim() || null } : null,
+      org: orgB > 0n && org ? { orgId: org.id, amount: orgB, months: orgMonths, employeeCode: empCode.trim() || null, letterNo: letterNo.trim() || null } : null,
       cash: credit ? cash : null,
       club: clubB,
       tendered: tenderedB > 0n ? tenderedB : null,
@@ -305,7 +313,8 @@ export default function PaySheet({
                       >
                         {o.name}
                         <span className="mr-1 text-[10px] font-bold opacity-70">
-                          {o.months} قسط{o.commissionBp ? ` · ${o.commissionBp / 100}٪` : ""}
+                          {monthsText(o)}
+                          {o.commissionBp ? ` · ${o.commissionBp / 100}٪` : ""}
                         </span>
                       </button>
                     ))}
@@ -321,6 +330,12 @@ export default function PaySheet({
                           برداشتن
                         </button>
                       </div>
+                      {orgVariable && org.monthsMin && org.monthsMax && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">تعداد قسط</span>
+                          <MonthsPicker min={org.monthsMin} max={org.monthsMax} value={orgMonths} onChange={(n) => setMonthsPick((m) => ({ ...m, [org.id]: n }))} color={org.color} />
+                        </div>
+                      )}
                       <div className="grid grid-cols-2 gap-2">
                         <input value={empCode} onChange={(e) => setEmpCode(e.target.value)} placeholder={`کد پرسنلی${org.requireRef ? "" : " (اختیاری)"}`} className="rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-indigo-500 dark:border-white/10 dark:bg-white/5" />
                         <input value={letterNo} onChange={(e) => setLetterNo(e.target.value)} placeholder="شماره‌ی معرفی‌نامه" className="rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-indigo-500 dark:border-white/10 dark:bg-white/5" />
@@ -328,7 +343,7 @@ export default function PaySheet({
                       {oq?.q && orgB > 0n && (
                         <div className="grid grid-cols-3 gap-2 rounded-xl bg-white p-2 text-center dark:bg-white/5">
                           <div>
-                            <p className="text-[10px] font-bold text-gray-500">{org.months} قسط ماهانه</p>
+                            <p className="text-[10px] font-bold text-gray-500">{faNum(orgMonths)} قسط ماهانه</p>
                             <p className="text-base font-black tabular-nums text-indigo-700 dark:text-indigo-300">{formatAmount(B(oq.q.monthly))}</p>
                           </div>
                           <div>

@@ -18,7 +18,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!g.ok) return g.res;
   try {
     const { id } = await params;
-    const b = await readJson<{ period?: string; treasuryId?: string; date?: string; trackingCode?: string; note?: string; fileName?: string; rows?: { partyId?: string; amount?: unknown }[] }>(req);
+    const b = await readJson<{ period?: string; treasuryId?: string; date?: string; trackingCode?: string; note?: string; fileName?: string; rows?: { partyId?: string; amount?: unknown }[]; gaps?: { partyId?: string; reason?: string; note?: string }[] }>(req);
     const st = await prisma.$transaction(
       (tx) =>
         createSettlement(
@@ -32,6 +32,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             note: b.note ?? null,
             fileName: b.fileName ?? null,
             rows: (b.rows ?? []).slice(0, 5000).map((r, i) => ({ partyId: String(r.partyId ?? ""), amount: toAmount(r.amount, `ردیف ${faNum(i + 1)}`) })),
+            gaps: (b.gaps ?? []).slice(0, 5000).map((x) => ({ partyId: String(x.partyId ?? ""), reason: typeof x.reason === "string" ? x.reason : null, note: typeof x.note === "string" ? x.note : null })),
           },
           actorOf(g.access),
         ),

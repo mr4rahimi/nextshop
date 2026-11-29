@@ -63,6 +63,9 @@ export const SOURCE_LABELS: Record<string, string> = {
   INVENTORY_WRITEDOWN: "کاهش ارزش موجودی",
   FIXED_ASSET: "دارایی ثابت",
   PREPAID: "پیش‌پرداخت و ودیعه",
+  VAT: "تسویه‌ی ارزش افزوده",
+  YEAR_END: "تعدیل پایان سال",
+  ORG_INSTALLMENT: "اقساط سازمانی",
 };
 
 const INVOICE_SOURCES = ["SALES_INVOICE", "PURCHASE_INVOICE", "SALES_RETURN", "PURCHASE_RETURN"];

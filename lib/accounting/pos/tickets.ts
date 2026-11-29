@@ -37,6 +37,7 @@ import { chargeBase, earnPoints, pointsToToman, proportional, tomanToPoints } fr
 import { validatePosCoupon } from "@/lib/club/coupons";
 import { restoreGifts, spendGifts } from "../gift-cards";
 import { createContract, prepareOrgSale } from "../org-installments";
+import { contractOpen, reduceContract } from "../org-adjust";
 import { CLUB_KEY, clubLiabilityOn, ensureClubAccount, postClubLiability } from "../club-liability";
 
 type Tx = Prisma.TransactionClient;
@@ -68,7 +69,7 @@ export interface TicketInput {
     /** شماره‌ی پیگیری یا چهار رقم آخر کارت */
     transferRef?: string | null;
     /** اقساط سازمانی (docs/plans/org-installments.md): سهم اقساطی و سازمان */
-    org?: { orgId: string; amount: bigint; employeeCode?: string | null; letterNo?: string | null } | null;
+    org?: { orgId: string; amount: bigint; months?: number | null; employeeCode?: string | null; letterNo?: string | null } | null;
   };
   tendered?: bigint | null;
   overrideCredit?: boolean;
@@ -248,9 +249,15 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
   // ── مرجوعی رسیدی که با کارت پرداخت/شارژ شده بود: سهم کارت به کارت برمی‌گردد (نه نقد)
   //    و شارژ همان سهم پس گرفته می‌شود. تجمعی، تا برگشت کامل دقیقاً همه را برگرداند.
   const orig = ref ? await tx.accPosTicket.findFirst({ where: { saleInvoiceId: ref.id } }) : null;
+  // اقساط سازمانی (docs/plans/org-installments.md بخش ۸): مرجوعیِ خرید اقساطی اول از مانده‌ی قسط‌ها کم می‌شود
+  // (مشتری پول نقد نمی‌گیرد، سازمان کمتر کسر می‌کند)؛ فقط بیشتر از مانده‌ی باز، پس داده می‌شود.
+  const orgOpen: { id: string; gross: bigint }[] = [];
   if (R > 0n && ref) {
-    const oc = await tx.accOrgContract.findFirst({ where: { invoiceId: ref.id, status: { not: "VOID" } }, select: { number: true } });
-    if (oc) throw new AccError(`این خرید با اقساط سازمانی (قرارداد ${faNum(oc.number)}) بوده؛ مرجوعی‌اش از صندوق نمی‌شود — اگر قسطی دریافت نشده رسید را باطل کنید، وگرنه با مدیر حسابداری`, 409);
+    const ocs = await tx.accOrgContract.findMany({ where: { invoiceId: ref.id, status: "ACTIVE" }, orderBy: { createdAt: "asc" }, select: { id: true } });
+    for (const oc of ocs) {
+      const o = await contractOpen(tx, oc.id);
+      if (o.openGross > 0n) orgOpen.push({ id: oc.id, gross: o.openGross });
+    }
   }
   let restore = 0n;
   let reversePts = 0;
@@ -275,7 +282,17 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
     giftBack = g > room ? room : g > 0n ? g : 0n;
   }
 
-  const net = S - (R - restore - giftBack);
+  let orgBack = 0n;
+  {
+    let room = R - restore - giftBack;
+    for (const o of orgOpen) {
+      const take = o.gross < room ? o.gross : room;
+      orgBack += take;
+      room -= take;
+    }
+  }
+
+  const net = S - (R - restore - giftBack - orgBack);
   const due = net >= 0n ? net : -net;
   const k = input.pay.card;
   const x = input.pay.transfer ?? 0n;
@@ -284,7 +301,7 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
   if (o < 0n) throw new AccError("مبلغ اقساطی منفی نمی‌شود");
   if (o > 0n && (net <= 0n || !saleLines.length)) throw new AccError("اقساط سازمانی فقط برای خرید است");
   if (o > 0n && walkIn) throw new AccError("برای خرید اقساطی مشتری (کارمند معرفی‌شده) را انتخاب کنید");
-  const orgPrep = o > 0n ? await prepareOrgSale(tx, party.id, { orgId: input.pay.org!.orgId, amount: o, employeeCode: input.pay.org!.employeeCode, letterNo: input.pay.org!.letterNo }, date) : null;
+  const orgPrep = o > 0n ? await prepareOrgSale(tx, party.id, { orgId: input.pay.org!.orgId, amount: o, months: input.pay.org!.months ?? null, employeeCode: input.pay.org!.employeeCode, letterNo: input.pay.org!.letterNo }, date) : null;
   if (x > 0n && net <= 0n) throw new AccError("کارت به کارت فقط برای دریافت از مشتری است؛ پس دادن را نقد یا به کارت بزنید");
   const u = net > 0n ? clubSpend : 0n;
   if (clubSpend > 0n && net <= 0n) throw new AccError("با کارت اشتراک فقط مبلغ قابل پرداخت را می‌شود داد");
@@ -382,6 +399,7 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
       clubRestored: restore,
       giftSpent: gSum,
       giftRestored: giftBack,
+      orgRestored: orgBack,
       clubReversed: reversePts,
       refTicketId: orig?.id ?? null,
       couponId: coupon?.id ?? null,
@@ -422,7 +440,7 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
   }
 
   // ── پول ──
-  const Rcash = R - restore - giftBack;
+  const Rcash = R - restore - giftBack - orgBack;
   const internal = S < Rcash ? S : Rcash;
   let receiptDocId: string | null = null;
   let refundVoucherId: string | null = null;
@@ -457,10 +475,26 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
   }
   const cashOut = retInv ? internal + (net < 0n ? c : 0n) : 0n;
   const cardOut = retInv && net < 0n ? k : 0n;
-  if (retInv && cashOut + cardOut + restore + giftBack > 0n) {
+  // سهم اقساط: قسط‌های قرارداد کم و ردیف‌های سندش (بد مشتری / بس سازمان و کارمزد) در همین سند پس دادن
+  const orgLines: LineInput[] = [];
+  if (retInv && orgBack > 0n) {
+    let left = orgBack;
+    for (const o of orgOpen) {
+      if (left <= 0n) break;
+      const take = o.gross < left ? o.gross : left;
+      const r = await reduceContract(tx, { contractId: o.id, kind: "RETURN", gross: take, reason: `مرجوعی ${note} — برگشت از فروش ${faNum(retInv.number ?? 0)}`, posTicketId: ticket.id, date }, actor);
+      orgLines.push(...r.lines);
+      left -= r.gross;
+    }
+    if (left > 0n) throw new AccError("کاهش اقساط مرجوعی کامل نشد؛ دوباره تلاش کنید");
+  }
+  // قرارداد اقساط شخصی (طلب از اول روی مشتری) ردیف سند ندارد؛ فاکتور برگشت خودش حساب مشتری را کم کرده
+  const orgSelf = orgBack - orgLines.reduce((s, l) => s + (l.debit ?? 0n), 0n);
+  if (retInv && cashOut + cardOut + restore + giftBack + orgBack - orgSelf > 0n) {
     const trs = await tx.accTreasury.findMany({ where: { id: { in: [terminal.cashTreasuryId, cardTr].filter((v): v is string => !!v) } } });
     const keyOf = (id: string) => TREASURY_ACCOUNT_KEY[trs.find((t) => t.id === id)!.kind];
-    const lines: LineInput[] = [{ accountKey: "AR", partyId: party.id, debit: cashOut + cardOut + restore + giftBack, description: "پس دادن مرجوعی" }];
+    const lines: LineInput[] = cashOut + cardOut + restore + giftBack > 0n ? [{ accountKey: "AR", partyId: party.id, debit: cashOut + cardOut + restore + giftBack, description: "پس دادن مرجوعی" }] : [];
+    lines.push(...orgLines);
     if (restore > 0n) {
       // تعهد روشن (بخش ۳۴.۲): سهم کارت به بدهی «اعتبار باشگاه» برمی‌گردد؛ وگرنه برگشت تخفیف
       const liab = await clubLiabilityOn(tx);
@@ -631,7 +665,7 @@ async function ticketClub(db: Db, t: { clubProfileId: string | null; clubSpent: 
 }
 
 class QuoteDone extends Error {
-  constructor(public readonly totals: { saleTotal: bigint; returnTotal: bigint; net: bigint; discount: bigint; clubRestored: bigint; clubEarned: number; couponDiscount: bigint; giftRestored: bigint }) {
+  constructor(public readonly totals: { saleTotal: bigint; returnTotal: bigint; net: bigint; discount: bigint; clubRestored: bigint; clubEarned: number; couponDiscount: bigint; giftRestored: bigint; orgRestored: bigint }) {
     super("quote");
   }
 }
@@ -645,7 +679,7 @@ export async function quoteTicket(input: TicketInput, perms: TicketPerms, actor:
     await prisma.$transaction(
       async (tx) => {
         const t = await createTicket(tx, { ...input, pay: { cash: "rest", card: 0n }, clubSpend: 0n, gifts: [], partyId: input.partyId, overrideCredit: true }, { ...perms, quote: true }, actor);
-        throw new QuoteDone({ saleTotal: t.saleTotal, returnTotal: t.returnTotal, net: t.saleTotal - t.returnTotal + t.clubRestored + t.giftRestored, discount: t.discount, clubRestored: t.clubRestored, clubEarned: t.clubEarned, couponDiscount: t.couponDiscount, giftRestored: t.giftRestored });
+        throw new QuoteDone({ saleTotal: t.saleTotal, returnTotal: t.returnTotal, net: t.saleTotal - t.returnTotal + t.clubRestored + t.giftRestored + t.orgRestored, discount: t.discount, clubRestored: t.clubRestored, clubEarned: t.clubEarned, couponDiscount: t.couponDiscount, giftRestored: t.giftRestored, orgRestored: t.orgRestored });
       },
       { timeout: 30_000 },
     );

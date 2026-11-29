@@ -9,12 +9,14 @@ import { useCallback, useEffect, useState } from "react";
 import { Building2 } from "lucide-react";
 import { faNum, formatAmount, parseAmountInput } from "@/lib/accounting/money";
 import { api, Badge, btn, Card, ErrorText, Field, inputCls, Sheet } from "../ui";
-import { B, ContractSheet, STATUS_LABEL, orgColor } from "./shared";
+import { B, ContractSheet, MonthsPicker, STATUS_LABEL, monthsText, orgColor } from "./shared";
 
 interface Opt {
   id: string;
   name: string;
   months: number;
+  monthsMin?: number | null;
+  monthsMax?: number | null;
   commissionBp: number;
   requireRef: boolean;
   color: string | null;
@@ -117,27 +119,30 @@ function SellSheet({ invoiceId, partyId, open, orgs, onClose, onDone }: { invoic
   const [error, setError] = useState<string | null>(null);
   const org = orgs.find((o) => o.id === orgId);
   const amt = B(amount);
-  const key = `${orgId}:${amt}`;
+  const [pick, setPick] = useState<Record<string, number>>({});
+  const months = org ? pick[org.id] ?? org.months : 0;
+  const key = `${orgId}:${amt}:${months}`;
   useEffect(() => {
     if (!orgId || amt <= 0n) return;
     let live = true;
+    const k = `${orgId}:${amt}:${months}`;
     const t = setTimeout(() => {
-      api<{ quote: Quote }>(`/api/admin/accounting/installment-orgs/quote?orgId=${orgId}&partyId=${partyId}&amount=${amt}`)
-        .then((r) => live && setQ({ key: `${orgId}:${amt}`, q: r.quote }))
-        .catch((e) => live && setQ({ key: `${orgId}:${amt}`, q: null, error: e.message }));
+      api<{ quote: Quote }>(`/api/admin/accounting/installment-orgs/quote?orgId=${orgId}&partyId=${partyId}&amount=${amt}&months=${months}`)
+        .then((r) => live && setQ({ key: k, q: r.quote }))
+        .catch((e) => live && setQ({ key: k, q: null, error: e.message }));
     }, 250);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [orgId, amt, partyId]);
+  }, [orgId, amt, partyId, months]);
   const cur = q?.key === key ? q : null;
   const problem = !org ? null : amt > open ? `بیشتر از مانده‌ی فاکتور (${formatAmount(open)})` : org.requireRef && !emp.trim() && !letter.trim() ? "کد پرسنلی یا شماره‌ی معرفی‌نامه را بنویسید" : cur?.error ?? cur?.q?.problems[0] ?? null;
   async function save() {
     setBusy(true);
     setError(null);
     try {
-      await api("/api/admin/accounting/installment-orgs/sell", { method: "POST", json: { invoiceId, orgId, amount: amt.toString(), employeeCode: emp, letterNo: letter } });
+      await api("/api/admin/accounting/installment-orgs/sell", { method: "POST", json: { invoiceId, orgId, amount: amt.toString(), months, employeeCode: emp, letterNo: letter } });
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "ثبت نشد");
@@ -160,10 +165,15 @@ function SellSheet({ invoiceId, partyId, open, orgs, onClose, onDone }: { invoic
         <div className="flex flex-wrap gap-1.5">
           {orgs.map((o) => (
             <button key={o.id} onClick={() => setOrgId(o.id)} className={`rounded-xl border-2 px-3 py-2 text-sm font-black ${orgId === o.id ? "bg-white dark:bg-white/10" : "border-gray-200 dark:border-white/10"}`} style={orgId === o.id ? { borderColor: orgColor(o.color), color: orgColor(o.color) } : undefined}>
-              {o.name} <span className="text-[11px] opacity-70">{o.months} قسط{o.commissionBp ? ` · ${o.commissionBp / 100}٪` : ""}</span>
+              {o.name} <span className="text-[11px] opacity-70">{monthsText(o)}{o.commissionBp ? ` · ${o.commissionBp / 100}٪` : ""}</span>
             </button>
           ))}
         </div>
+        {org?.monthsMin && org.monthsMax && (
+          <Field label="تعداد قسط">
+            <MonthsPicker min={org.monthsMin} max={org.monthsMax} value={months} onChange={(n) => setPick((p) => ({ ...p, [org.id]: n }))} color={org.color} />
+          </Field>
+        )}
         <Field label="مبلغ اقساطی (تومان)" hint="بقیه‌ی فاکتور با دریافت عادی">
           <input value={amount ? formatAmount(B(amount)) : ""} onChange={(e) => setAmount(parseAmountInput(e.target.value))} inputMode="numeric" className={inputCls} />
         </Field>
@@ -178,7 +188,7 @@ function SellSheet({ invoiceId, partyId, open, orgs, onClose, onDone }: { invoic
         {cur?.q && !problem && (
           <div className="grid grid-cols-3 gap-2 rounded-xl bg-indigo-50 p-3 text-center dark:bg-indigo-500/10">
             <div>
-              <p className="text-[11px] font-bold text-gray-500">قسط ماهانه</p>
+              <p className="text-[11px] font-bold text-gray-500">{faNum(months)} قسط ماهانه</p>
               <p className="font-black tabular-nums text-indigo-700 dark:text-indigo-300">{formatAmount(B(cur.q.monthly))}</p>
             </div>
             <div>
