@@ -134,6 +134,7 @@ export const DESKTOP_CATEGORIES: DesktopCategory[] = [
       { href: "/admin/accounting/moadian", label: "سامانه‌ی مودیان", icon: fx("Outbox tray"), keywords: "مودیان سامانه مودیان مالیات صورتحساب الکترونیکی ارسال اکسل کارپوشه شناسه کالا مالیاتی" },
       { href: "/admin/accounting/reports/budget", label: "بودجه", icon: fx("Bookmark tabs"), keywords: "بودجه برنامه مالی عملکرد مقایسه بودجه هزینه سالانه" },
       { href: "/admin/accounting/vouchers", label: "اسناد", icon: fx("Notebook") },
+      { href: "/admin/accounting/vouchers/renumber", label: "مرتب‌سازی شماره‌ی اسناد", icon: fx("Keycap 1"), keywords: "مرتب سازی اسناد شماره سند ترتیب تاریخ شماره گذاری مجدد دفتر روزنامه سند با تاریخ گذشته" },
       { href: "/admin/accounting/vouchers/templates", label: "ورودی سریع", icon: fx("Ledger"), keywords: "سند الگو ثبت تکراری اجاره قالب سند ورودی سریع" },
       { href: "/admin/accounting/attachments", label: "پیوست مدارک", icon: fx("Linked paperclips"), keywords: "پیوست فایل عکس رسید اسکن مدرک ضمیمه" },
       { href: "/admin/accounting/accounts", label: "سرفصل حساب‌ها", icon: fx("Books") },

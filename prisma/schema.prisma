@@ -4135,6 +4135,23 @@ model AccFiscalYear {
   budgets  AccBudget[]
 }
 
+/// مرتب‌سازی شماره‌ی اسناد یک سال به ترتیب تاریخ — docs/plans/webhesab-parity.md بخش ۳۷
+model AccRenumberRun {
+  id        String   @id @default(cuid())
+  yearId    String
+  /// اسناد تا این روز (تاریخ قفل) دست نخوردند
+  keptUntil DateTime? @db.Date
+  /// نخستین شماره‌ی تازه
+  startFrom Int
+  changed   Int
+  /// [[voucherId, شماره‌ی قبلی, شماره‌ی تازه], …] — فقط عوض‌شده‌ها
+  map       Json
+  byName    String
+  createdAt DateTime @default(now())
+
+  @@index([yearId, createdAt])
+}
+
 /// شماره‌گذاری پیوسته. ⚠️ فقط از `nextNumber` — یک UPSERT اتمیک، نه max+1 (تله‌ی ۵)
 model AccSequence {
   yearId String

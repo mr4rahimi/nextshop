@@ -16,7 +16,7 @@ import {
   type LucideIcon,
   CalendarDays, Lock, QrCode, Blocks, MessagesSquare, PackagePlus, Map as MapIcon, Boxes, Tags, Percent, Plug, Bot, ListRestart, ScrollText, SlidersHorizontal, Compass, LayoutTemplate, Star, Type, ShoppingCart, BellRing, Calculator, PanelTop, Scale, Megaphone, Funnel, BadgePercent, PackageSearch, PiggyBank, HeartHandshake, UserRound, GitCompareArrows, Trophy,
   Undo2, TrendingDown, Hammer, Armchair,
-  ThumbsUp, Repeat, BookCopy, NotebookTabs,
+  ThumbsUp, Repeat, BookCopy, NotebookTabs, ListOrdered,
 } from "lucide-react";
 import { INTEG_SECTIONS, type IntegSectionKey } from "@/lib/integration/core/sections";
 
@@ -139,6 +139,7 @@ export const ACCOUNTING_APPS: AppItem[] = [
   { href: "/admin/accounting/inventory/passport", label: "شناسنامه‌ی کالا", icon: Dna, tone: "violet", perm: ["ACC_VIEW", "ACC_INVENTORY", "ACC_REPORTS"] },
   { href: "/admin/accounting/inventory/valuation", label: "ارزیابی موجودی", icon: TrendingDown, tone: "rose", perm: ["ACC_REPORTS", "ACC_INVENTORY", "ACC_SETTINGS"] },
   { href: "/admin/accounting/vouchers", label: "اسناد", icon: NotebookPen, tone: "fuchsia", perm: ["ACC_VOUCHER", "ACC_VIEW"], tag: "حسابدار", img: "acc-vouchers" },
+  { href: "/admin/accounting/vouchers/renumber", label: "مرتب‌سازی شماره‌ی اسناد", icon: ListOrdered, tone: "slate", perm: ["ACC_SETTINGS", "ACC_VOUCHER", "ACC_VIEW"] },
   { href: "/admin/accounting/attachments", label: "پیوست مدارک", icon: Paperclip, tone: "slate", perm: ["ACC_VIEW"] },
   { href: "/admin/accounting/accounts", label: "سرفصل حساب‌ها", icon: FolderTree, tone: "lime", perm: ["ACC_VOUCHER", "ACC_SETTINGS"], tag: "حسابدار", img: "acc-accounts" },
   { href: "/admin/accounting/events", label: "رویدادهای مالی", icon: Zap, tone: "red", perm: ["ACC_VIEW", "ACC_SETTINGS"], img: "acc-events" },

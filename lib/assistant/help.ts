@@ -95,6 +95,7 @@ const TOPIC_PAGES: Record<string, string> = {
   accountingInvoiceTemplates: "/admin/accounting/invoices/templates",
   accountingRecurring: "/admin/accounting/invoices/recurring",
   accountingChequeBooks: "/admin/accounting/cheques/books",
+  accountingRenumber: "/admin/accounting/vouchers/renumber",
   accountingReturnsReport: "/admin/accounting/reports/returns",
   accountingPlaces: "/admin/accounting/inventory/places",
   accountingSerials: "/admin/accounting/inventory/serials",

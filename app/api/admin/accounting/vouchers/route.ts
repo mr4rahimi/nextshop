@@ -10,6 +10,8 @@ import { AccError, accErrorResponse, toAmount } from "@/lib/accounting/errors";
 import { actorOf, rangeFrom, readJson, requireDay } from "@/lib/accounting/api";
 import { faNum, toLatinDigits } from "@/lib/accounting/money";
 import { needsApproval, requestVoucher } from "@/lib/accounting/approvals";
+import { currentYear } from "@/lib/accounting/ledger/fiscal-year";
+import { outOfOrderCount } from "@/lib/accounting/ledger/renumber";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,7 +47,10 @@ export async function GET(req: Request) {
     take,
     include: { _count: { select: { lines: true } } },
   });
-  return NextResponse.json(serialize({ vouchers, can: { manage: can(guard.access, "ACC_VOUCHER") } }));
+  // سندهای نامرتب سال جاری — نوار «مرتب‌سازی شماره‌ها» (webhesab-parity.md بخش ۳۷)
+  const year = await currentYear();
+  const outOfOrder = year && year.status !== "CLOSED" ? await outOfOrderCount(prisma, year.id) : 0;
+  return NextResponse.json(serialize({ vouchers, outOfOrder, can: { manage: can(guard.access, "ACC_VOUCHER"), renumber: can(guard.access, "ACC_SETTINGS") } }));
 }
 
 interface LineBody {

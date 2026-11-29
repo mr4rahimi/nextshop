@@ -43,6 +43,8 @@ interface Data {
   };
   reversedBy: { id: string; number: number } | null;
   reversalOf: { id: string; number: number } | null;
+  /** شماره‌های پیش از مرتب‌سازی (webhesab-parity.md بخش ۳۷) */
+  previousNumbers?: { at: string; byName: string; from: number; to: number }[];
   can: { manage: boolean };
 }
 
@@ -112,6 +114,12 @@ export default function VoucherDetailClient({ id }: { id: string }) {
       />
 
       <PendingApproval p={data.pendingApproval} sent={data.pendingApproval ? null : sent} />
+      {!!data.previousNumbers?.length && (
+        <p className="text-xs rounded-xl bg-gray-50 dark:bg-white/5 text-gray-600 dark:text-gray-300 px-3 py-2 leading-6">
+          {data.previousNumbers.map((p) => `در مرتب‌سازی ${formatJalali(new Date(p.at))} (${p.byName}) شماره‌ی ${faNum(p.from)} به ${faNum(p.to)} عوض شد`).join(" · ")}.{" "}
+          <Link href="/admin/accounting/vouchers/renumber" className="text-blue-600 font-bold">مرتب‌سازی شماره‌ها</Link>
+        </p>
+      )}
       <Card className="p-4 space-y-2">
         <div className="flex flex-wrap gap-1.5">
           <Badge tone={manual ? "amber" : "blue"}>{SOURCE_LABELS[v.source] ?? v.source}</Badge>

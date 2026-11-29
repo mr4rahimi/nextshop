@@ -7,6 +7,7 @@ import { reverseVoucher, voidVoucher } from "@/lib/accounting/ledger/post";
 import { AccError, accErrorResponse } from "@/lib/accounting/errors";
 import { actorOf, readJson, requireDay } from "@/lib/accounting/api";
 import { needsApproval, pendingFor, requestReverseVoucher, requestVoidVoucher } from "@/lib/accounting/approvals";
+import { previousNumbers as prevNumbers } from "@/lib/accounting/ledger/renumber";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,7 +36,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     v.reversalOfId ? prisma.accVoucher.findUnique({ where: { id: v.reversalOfId }, select: { id: true, number: true } }) : null,
     pendingFor(prisma, id),
   ]);
-  return NextResponse.json(serialize({ voucher: v, reversedBy, reversalOf, pendingApproval, can: { manage: can(guard.access, "ACC_VOUCHER") } }));
+  // شماره‌های پیش از مرتب‌سازی (webhesab-parity.md بخش ۳۷)
+  const previousNumbers = await prevNumbers(prisma, v.id, v.yearId);
+  return NextResponse.json(serialize({ voucher: v, reversedBy, reversalOf, pendingApproval, previousNumbers, can: { manage: can(guard.access, "ACC_VOUCHER") } }));
 }
 
 /** POST { action: "void", reason } | { action: "reverse", date } */

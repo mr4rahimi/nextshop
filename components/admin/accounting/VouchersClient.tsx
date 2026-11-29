@@ -27,7 +27,7 @@ export default function VouchersClient({ templateId }: { templateId?: string }) 
   const [q, setQ] = useState("");
   const [src, setSrc] = useState<SrcF>("");
   const [range, setRange] = useState<Range>(() => rangeFor("year"));
-  const [data, setData] = useState<{ vouchers: V[]; can: { manage: boolean } } | null>(null);
+  const [data, setData] = useState<{ vouchers: V[]; outOfOrder?: number; can: { manage: boolean; renumber?: boolean } } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -35,7 +35,7 @@ export default function VouchersClient({ templateId }: { templateId?: string }) 
     if (q.trim()) p.set("q", q.trim());
     if (src) p.set("source", src);
     if (templateId) p.set("template", templateId);
-    api<{ vouchers: V[]; can: { manage: boolean } }>(`/api/admin/accounting/vouchers?${p}`)
+    api<NonNullable<typeof data>>(`/api/admin/accounting/vouchers?${p}`)
       .then((d) => {
         setData(d);
         setError(null);
@@ -66,6 +66,14 @@ export default function VouchersClient({ templateId }: { templateId?: string }) 
           )
         }
       />
+      {!!data?.outOfOrder && (
+        <p className="text-xs rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 px-3 py-2 leading-6">
+          {faNum(data.outOfOrder)} سند با تاریخ گذشته ثبت شده و شماره‌ها به ترتیب تاریخ نیست.{" "}
+          <Link href="/admin/accounting/vouchers/renumber" className="font-bold underline">
+            {data.can.renumber ? "مرتب‌سازی شماره‌ها" : "جزئیات"}
+          </Link>
+        </p>
+      )}
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="شماره یا شرح سند" className={inputCls} />
       <div className="flex flex-wrap gap-2 items-start">
         <Chips<SrcF>
