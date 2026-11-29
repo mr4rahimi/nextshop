@@ -18,6 +18,7 @@
   جستجو روی نام، SKU و کد بازارگاه.
 - **همه‌ی نگاشت‌ها** — `GET /api/integration/mapping?q=&missing=<code>&id=`. `missing` = نگاشت‌هایی
   که این سرویس را ندارند. برچسب خط‌چین ← `EditSheet` با همان سرویس باز.
+- **افزایش قیمت گروهی** (`?tab=bulk-price`) — `BulkPriceTab.tsx`؛ [bulk-price.md](bulk-price.md).
 - **کالای حسابداری** — فقط `source = internal`؛ پایین‌تر.
 
 ### پنجره‌ی نگاشت (`MappingSheet`)

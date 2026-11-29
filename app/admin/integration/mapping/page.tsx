@@ -41,7 +41,7 @@ export default async function MappingPage({ searchParams }: { searchParams: Prom
   const items = source === "internal" ? (await linkCandidates(prisma, { perPage: 10 })).total : null;
   const itemsMatched = source === "internal" && items ? (await linkCandidates(prisma, { perPage: 10, onlyMatched: true })).total : 0;
 
-  const tabs = ["suggestions", "all", "items", ...codes];
+  const tabs = ["suggestions", "all", "bulk-price", "items", ...codes];
   const initialTab =
     (tab && tabs.includes(tab) && (tab !== "items" || items !== null) ? tab : null) ??
     (platform && codes.includes(platform) ? platform : null) ??

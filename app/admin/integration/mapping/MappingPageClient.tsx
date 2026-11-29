@@ -5,7 +5,8 @@
  *
  * زبانه‌ها: پیشنهادها (همه‌ی سرویس‌ها، تأیید گروهی)، هر سرویس (محصولات دریافت‌شده با
  * وضعیت)، همه‌ی نگاشت‌ها (کارت هر محصول با سرویس‌هایش)، و در حالت حسابداری داخلی
- * «کالای حسابداری» (وصل کردن کالای بی‌محصول به محصول موجود سایت).
+ * «کالای حسابداری» (وصل کردن کالای بی‌محصول به محصول موجود سایت)، و «افزایش قیمت گروهی»
+ * (BulkPriceTab، docs/integrations/bulk-price.md).
  */
 
 import Link from "next/link";
@@ -28,8 +29,10 @@ import {
   Sparkles,
   Store,
   Trash2,
+  TrendingUp,
   X,
 } from "lucide-react";
+import BulkPriceTab from "./BulkPriceTab";
 import { Badge, Card, Chips, Empty, ErrorText, Sheet, Stat, api, btn, inputCls } from "@/components/admin/accounting/ui";
 
 // ── انواع ─────────────────────────────────────────────────────────────
@@ -1331,6 +1334,7 @@ export default function MappingPageClient({ platforms, source, initialTab, stats
       tone: "bg-red-500/10 text-red-600",
     })),
     { key: "all", label: "همه‌ی نگاشت‌ها", icon: <Layers className="h-4 w-4" aria-hidden />, count: stats.mappings, tone: "bg-gray-500/10 text-gray-500" },
+    { key: "bulk-price", label: "افزایش قیمت گروهی", icon: <TrendingUp className="h-4 w-4" aria-hidden /> },
     ...(stats.items !== null
       ? [{ key: "items", label: "کالای حسابداری", icon: <Boxes className="h-4 w-4" aria-hidden />, count: stats.items, tone: "bg-violet-500/10 text-violet-600" }]
       : []),
@@ -1419,6 +1423,7 @@ export default function MappingPageClient({ platforms, source, initialTab, stats
         ) : null,
       )}
       {tab === "all" && <AllTab platforms={platforms} tick={tick} onChanged={changed} onEdit={(id, focus) => setEditing({ id, focus })} />}
+      {tab === "bulk-price" && <BulkPriceTab platforms={platforms} onChanged={changed} />}
       {tab === "items" && stats.items !== null && <ItemsTab platforms={platforms} onChanged={changed} matchedCount={stats.itemsMatched} />}
 
       {mapping && (

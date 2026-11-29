@@ -1851,6 +1851,49 @@ enum IntegCostType {
   PERCENT
 }
 
+/// افزایش (یا کاهش) گروهی قیمت پایه‌ی نگاشت‌ها — docs/integrations/bulk-price.md
+/// قیمت پایه = `IntegMapping.purchasePrice`؛ قیمت هر پلتفرم از قوانین قیمت روی آن ساخته می‌شود.
+model IntegPriceRun {
+  id         String    @id @default(cuid())
+  /// PERCENT | FIXED
+  mode       String
+  /// مقدار علامت‌دار: درصد یا تومان (منفی = کاهش)
+  value      Float
+  /// گرد کردن قیمت پایه‌ی تازه به بالا (تومان)
+  roundTo    Int?
+  /// { kind: all|filter|pick, categoryIds, brandIds, label }
+  scope      Json
+  count      Int
+  byName     String
+  createdAt  DateTime  @default(now())
+  revertedAt DateTime?
+  revertedBy String?
+
+  items IntegPriceRunItem[]
+
+  @@index([createdAt])
+}
+
+model IntegPriceRunItem {
+  id         String                   @id @default(cuid())
+  runId      String
+  /// بی رابطه: نگاشت حذف‌شده تاریخچه را پاک نکند
+  mappingId  String
+  title      String
+  fromPrice  Float
+  toPrice    Float
+  fromSource IntegPurchasePriceSource
+  pushedAt   DateTime?
+  /// خلاصه‌ی ارسال: «۳ موفق، ۱ ناموفق»
+  pushNote   String?
+  pushFailed Int                      @default(0)
+
+  run IntegPriceRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@index([mappingId])
+}
+
 model IntegPriceRuleTier {
   id            String @id @default(cuid())
   ruleId        String
