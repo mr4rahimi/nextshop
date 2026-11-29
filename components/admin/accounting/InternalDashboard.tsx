@@ -50,7 +50,7 @@ interface Summary {
     net: string | null;
     prev: { netSales: string; expenses: string; gross: string | null; net: string | null } | null;
     series: { days: string[]; sales: string[]; expenses: string[]; gross: string[] | null };
-    alerts: { events: number; overdue: string; overdueCount: number; negative: number; lowStock: number; installments?: number; installmentsDue?: string; recurring?: number };
+    alerts: { events: number; overdue: string; overdueCount: number; negative: number; lowStock: number; installments?: number; installmentsDue?: string; recurring?: number; chequeLow?: { name: string; blank: number }[]; chequeGaps?: number };
   } | null;
   can: { reports: boolean; cost: boolean };
 }
@@ -297,6 +297,8 @@ function MonthSection({ m, canReports, treasuries }: { m: Month; canReports: boo
     a.overdueCount > 0 && { icon: AlarmClock, text: `${faNum(a.overdueCount)} فاکتور سررسیدگذشته — ${formatAmount(a.overdue)} تومان`, href: "/admin/accounting/reports/aging", tone: "text-red-600" },
     (a.installments ?? 0) > 0 && { icon: AlarmClock, text: `${faNum(a.installments ?? 0)} قسط سررسیدگذشته — ${formatAmount(a.installmentsDue ?? "0")} تومان`, href: "/admin/accounting/installments?view=overdue", tone: "text-red-600" },
     (a.recurring ?? 0) > 0 && { icon: AlarmClock, text: `${faNum(a.recurring ?? 0)} فاکتور مکرر منتظر صدور`, href: "/admin/accounting/invoices/recurring", tone: "text-amber-600" },
+    ...(a.chequeLow ?? []).map((b) => ({ icon: AlarmClock, text: `دسته‌چک «${b.name}» رو به اتمام — ${b.blank ? `${faNum(b.blank)} برگ مانده` : "برگی نمانده"}`, href: "/admin/accounting/cheques/books", tone: "text-amber-600" })),
+    (a.chequeGaps ?? 0) > 0 && { icon: AlarmClock, text: `${faNum(a.chequeGaps ?? 0)} برگ چک جاافتاده در دسته‌چک‌ها`, href: "/admin/accounting/cheques/books", tone: "text-red-600" },
     a.negative > 0 && { icon: TrendingDown, text: `${faNum(a.negative)} کالا با موجودی منفی`, href: "/admin/accounting/inventory?filter=negative", tone: "text-amber-600" },
     a.lowStock > 0 && { icon: Package, text: `${faNum(a.lowStock)} کالا زیر نقطه‌ی سفارش`, href: "/admin/accounting/inventory?filter=low", tone: "text-amber-600" },
   ].filter(Boolean) as { icon: LucideIcon; text: string; href: string; tone: string }[];

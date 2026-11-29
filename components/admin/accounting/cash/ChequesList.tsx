@@ -10,9 +10,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { formatJalali } from "@/lib/club/jalali";
 import { dayValue, todayKey } from "@/lib/accounting/dates";
-import { faNum, formatAmount } from "@/lib/accounting/money";
-import { api, Badge, btn, Card, Chips, Empty, ErrorText, Field, inputCls, Money, PageHeader, Segmented, Sheet } from "../ui";
+import { faNum } from "@/lib/accounting/money";
+import { api, Badge, btn, Card, Chips, Empty, ErrorText, inputCls, Money, PageHeader, Segmented } from "../ui";
 import { Plus } from "lucide-react";
+import ChequeBooks from "./ChequeBooks";
 
 type Dir = "RECEIVED" | "ISSUED";
 const LABELS: Record<string, string> = {
@@ -160,100 +161,6 @@ export default function ChequesList() {
             )}
           </Card>
         </>
-      )}
-    </div>
-  );
-}
-
-function ChequeBooks() {
-  const [data, setData] = useState<{ items: { id: string; treasuryId: string; fromSerial: string; toSerial: string; isActive: boolean; leaves: number; used: number }[]; banks: { id: string; name: string; isActive: boolean }[]; can: { manage: boolean } } | null>(null);
-  const [form, setForm] = useState<{ treasuryId: string; fromSerial: string; toSerial: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => {
-    api<NonNullable<typeof data>>("/api/admin/accounting/cheques/books").then(setData).catch((e) => setError(e.message));
-  }, []);
-  useEffect(load, [load]);
-
-  async function save() {
-    try {
-      await api("/api/admin/accounting/cheques/books", { method: "POST", json: form });
-      setForm(null);
-      load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "ثبت نشد");
-    }
-  }
-  async function toggle(id: string, isActive: boolean) {
-    await api("/api/admin/accounting/cheques/books", { method: "PATCH", json: { id, isActive } }).catch(() => {});
-    load();
-  }
-  const bank = (id: string) => data?.banks.find((b) => b.id === id)?.name ?? "—";
-
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-gray-500 leading-6">فرم پرداخت شماره‌ی چک بعدی را از دسته‌چک فعال همان حساب پیشنهاد می‌کند.</p>
-        {data?.can.manage && data.banks.length > 0 && (
-          <button onClick={() => setForm({ treasuryId: data.banks.find((b) => b.isActive)?.id ?? "", fromSerial: "", toSerial: "" })} className={btn.soft}>
-            <Plus className="h-4 w-4" aria-hidden />
-            دسته‌چک
-          </button>
-        )}
-      </div>
-      <ErrorText>{error}</ErrorText>
-      <Card className="divide-y divide-gray-100 dark:divide-white/5 overflow-hidden">
-        {data?.items.map((b) => (
-          <div key={b.id} className="px-4 py-3 flex items-center gap-3">
-            <div className="flex-1">
-              <p className={`text-sm font-bold ${b.isActive ? "" : "text-gray-400"}`}>{bank(b.treasuryId)}</p>
-              <p className="text-[11px] text-gray-400">
-                {faNum(b.fromSerial)} تا {faNum(b.toSerial)} · {faNum(b.used)} از {faNum(b.leaves)} برگ مصرف شده
-              </p>
-            </div>
-            {data.can.manage && (
-              <button onClick={() => toggle(b.id, !b.isActive)} className={btn.small}>
-                {b.isActive ? "بایگانی" : "فعال"}
-              </button>
-            )}
-          </div>
-        ))}
-        {data && !data.items.length && <Empty title="دسته‌چکی ثبت نشده" desc={data.banks.length ? "دسته‌چک هر حساب بانکی را اینجا تعریف کنید." : "اول یک حساب بانکی در «صندوق و بانک» بسازید."} />}
-      </Card>
-      {form && (
-        <Sheet
-          open
-          onClose={() => setForm(null)}
-          title="دسته‌چک تازه"
-          help="accountingCheques"
-          footer={
-            <button onClick={save} className={`${btn.primary} w-full`}>
-              ثبت
-            </button>
-          }
-        >
-          <div className="space-y-3">
-            <Field label="حساب بانکی">
-              <select value={form.treasuryId} onChange={(e) => setForm({ ...form, treasuryId: e.target.value })} className={inputCls}>
-                {data?.banks.filter((b) => b.isActive).map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="شماره‌ی اولین برگ">
-                <input value={form.fromSerial} onChange={(e) => setForm({ ...form, fromSerial: e.target.value })} className={inputCls} inputMode="numeric" dir="ltr" />
-              </Field>
-              <Field label="شماره‌ی آخرین برگ">
-                <input value={form.toSerial} onChange={(e) => setForm({ ...form, toSerial: e.target.value })} className={inputCls} inputMode="numeric" dir="ltr" />
-              </Field>
-            </div>
-            {form.fromSerial && form.toSerial && /^\d+$/.test(form.fromSerial) && /^\d+$/.test(form.toSerial) && (
-              <p className="text-xs text-gray-500">{faNum(formatAmount(BigInt(form.toSerial) - BigInt(form.fromSerial) + 1n))} برگ</p>
-            )}
-          </div>
-        </Sheet>
       )}
     </div>
   );

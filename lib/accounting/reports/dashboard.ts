@@ -12,6 +12,7 @@ import { invoiceOpenAmounts } from "../cash/allocation";
 import { accountIndex, type Db } from "./common";
 import { profitLoss } from "./statements";
 import { planRows } from "../installments";
+import { chequeBookAlerts } from "../cash/cheque-books";
 
 export async function monthDashboard(db: Db) {
   const today = todayKey();
@@ -47,13 +48,15 @@ export async function monthDashboard(db: Db) {
   }
 
   // کارهای مانده
-  const [events, dueInvoices, negative, lowStock, recurring] = await Promise.all([
+  const [events, dueInvoices, negative, lowStock, recurring, chequeBooks] = await Promise.all([
     db.accEvent.count({ where: { status: { in: ["BLOCKED", "FAILED"] } } }),
     db.accInvoice.findMany({ where: { type: "SALES", status: "ISSUED", dueDate: { lt: today } }, select: { id: true } }),
     db.accProductCost.count({ where: { qtyOnHand: { lt: 0 } } }),
     db.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*)::bigint AS n FROM "Product" WHERE "trackStock" = true AND "isActive" = true AND "stock" <= "lowStockThreshold"`,
     // فاکتور مکرر موعدرسیده یا خطادار (webhesab-parity.md بخش ۳۵)
     db.accRecurringInvoice.count({ where: { isActive: true, OR: [{ nextDate: { lte: today }, auto: false }, { lastError: { not: null } }] } }),
+    // دسته‌چک رو به اتمام و برگ جاافتاده (webhesab-parity.md بخش ۳۶)
+    chequeBookAlerts(db),
   ]);
   const open = await invoiceOpenAmounts(db, dueInvoices.map((i) => i.id));
   // اقساط فروش سررسیدگذشته (فاز ۱۰)
@@ -81,6 +84,8 @@ export async function monthDashboard(db: Db) {
       installments: inst.length,
       installmentsDue: inst.reduce((s, r) => s + r.left, 0n),
       recurring,
+      chequeLow: chequeBooks.low.map((b) => ({ name: b.name, blank: b.blank })),
+      chequeGaps: chequeBooks.gaps,
     },
   };
 }

@@ -6277,16 +6277,39 @@ model AccChequeEvent {
   @@index([chequeId, createdAt])
 }
 
-/// دسته‌چک — پیشنهاد شماره‌ی بعدی چک صادره
+/// دسته‌چک — پیشنهاد شماره‌ی بعدی چک صادره؛ برگ‌ها و گزارش: docs/plans/webhesab-parity.md بخش ۳۶
 model AccChequeBook {
-  id         String   @id @default(cuid())
-  treasuryId String
-  fromSerial String
-  toSerial   String
-  isActive   Boolean  @default(true)
-  createdAt  DateTime @default(now())
+  id            String    @id @default(cuid())
+  treasuryId    String
+  fromSerial    String
+  toSerial      String
+  isActive      Boolean   @default(true)
+  /// سری یا نام دلخواه («سری ب»، «دسته‌چک دوم ۱۴۰۵»)
+  title         String?
+  /// روز تحویل از بانک
+  receivedAt    DateTime? @db.Date
+  note          String?
+  createdByName String?
+  createdAt     DateTime  @default(now())
+
+  leaves AccChequeLeaf[]
 
   @@index([treasuryId])
+}
+
+/// برگ باطل‌شده‌ی دسته‌چک (پاره، خط‌خورده، گم‌شده) — بی‌اثر مالی؛ شماره‌ی بعدی از آن رد می‌شود
+model AccChequeLeaf {
+  id        String   @id @default(cuid())
+  bookId    String
+  serialNo  String
+  reason    String
+  date      DateTime @db.Date
+  byName    String
+  createdAt DateTime @default(now())
+
+  book AccChequeBook @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([bookId, serialNo])
 }
 
 // ── حسابداری فاز ۱۰: فروش و خرید اقساطی — docs/plans/accounting.md بخش ۹.۳ ──

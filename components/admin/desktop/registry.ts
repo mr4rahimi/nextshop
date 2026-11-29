@@ -116,6 +116,7 @@ export const DESKTOP_CATEGORIES: DesktopCategory[] = [
       { href: "/admin/accounting/money", label: "دریافت و پرداخت", icon: fx("Currency exchange") },
       { href: "/admin/accounting/money/batch", label: "دریافت گروهی", icon: fx("Ledger"), keywords: "دریافت پرداخت گروهی دسته ای وصول چند مشتری اکسل" },
       { href: "/admin/accounting/cheques", label: "چک‌ها", icon: fx("Fountain pen") },
+      { href: "/admin/accounting/cheques/books", label: "دسته‌چک‌ها", icon: fx("Notebook with decorative cover"), keywords: "دسته چک برگ چک ابطال برگ چک صادره شماره چک جاافتاده گزارش دسته چک" },
       { href: "/admin/accounting/expenses", label: "هزینه‌ها", icon: fx("Money with wings") },
       { href: "/admin/accounting/expenses?kind=INCOME", label: "درآمدها", icon: fx("Money bag") },
       { href: "/admin/accounting/installments", label: "اقساط", icon: fx("Spiral calendar") },

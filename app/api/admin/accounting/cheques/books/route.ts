@@ -2,53 +2,64 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { serialize } from "@/lib/serialize";
 import { can, requirePermission } from "@/lib/permissions";
-import { saveChequeBook } from "@/lib/accounting/cash/cheques";
+import { logActivity } from "@/lib/activity";
+import { deleteChequeBook, listBooks, saveChequeBook, updateChequeBook } from "@/lib/accounting/cash/cheque-books";
 import { AccError, accErrorResponse } from "@/lib/accounting/errors";
-import { readJson } from "@/lib/accounting/api";
+import { actorOf, readJson } from "@/lib/accounting/api";
+import { faNum } from "@/lib/accounting/money";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** GET — دسته‌چک‌ها با تعداد برگ مصرف‌شده */
+/** GET — دسته‌چک‌ها با برگ صادر/باطل/سفید، جاافتاده و شماره‌ی بعدی (webhesab-parity.md بخش ۳۶) */
 export async function GET() {
   const guard = await requirePermission(["ACC_VIEW", "ACC_CHEQUE", "ACC_TREASURY"]);
   if (!guard.ok) return NextResponse.json({ error: guard.error }, { status: guard.status });
-  const [books, banks] = await Promise.all([
-    prisma.accChequeBook.findMany({ orderBy: [{ isActive: "desc" }, { createdAt: "desc" }] }),
-    prisma.accTreasury.findMany({ where: { kind: "BANK" }, select: { id: true, name: true, isActive: true } }),
-  ]);
-  const items = await Promise.all(
-    books.map(async (b) => {
-      const issued = await prisma.accCheque.findMany({ where: { direction: "ISSUED", treasuryId: b.treasuryId }, select: { serialNo: true } });
-      const from = BigInt(b.fromSerial);
-      const to = BigInt(b.toSerial);
-      const used = issued.filter((c) => /^\d+$/.test(c.serialNo) && BigInt(c.serialNo) >= from && BigInt(c.serialNo) <= to).length;
-      return { ...b, leaves: Number(to - from + 1n), used };
-    }),
-  );
-  return NextResponse.json(serialize({ items, banks, can: { manage: can(guard.access, "ACC_CHEQUE") } }));
+  try {
+    const d = await listBooks(prisma);
+    return NextResponse.json(serialize({ ...d, can: { manage: can(guard.access, "ACC_CHEQUE") } }));
+  } catch (e) {
+    return accErrorResponse(e, "[acc-chequebook]");
+  }
 }
 
-/** POST { treasuryId, fromSerial, toSerial } | PATCH { id, isActive } */
+/** POST { treasuryId, fromSerial, toSerial, title?, receivedAt?, note? } */
 export async function POST(req: Request) {
   const guard = await requirePermission("ACC_CHEQUE");
   if (!guard.ok) return NextResponse.json({ error: guard.error }, { status: guard.status });
   try {
-    const b = await readJson<{ treasuryId?: string; fromSerial?: string; toSerial?: string }>(req);
-    const book = await prisma.$transaction((tx) => saveChequeBook(tx, { treasuryId: String(b.treasuryId ?? ""), fromSerial: String(b.fromSerial ?? ""), toSerial: String(b.toSerial ?? "") }));
+    const b = await readJson<Record<string, unknown>>(req);
+    const book = await prisma.$transaction((tx) => saveChequeBook(tx, b, actorOf(guard.access)));
+    await logActivity({ action: "CREATE", entity: "OTHER", entityId: book.id, entityTitle: "دسته‌چک", summary: `دسته‌چک ${faNum(book.fromSerial)} تا ${faNum(book.toSerial)}${book.title ? ` (${book.title})` : ""}` });
     return NextResponse.json(serialize({ ok: true, item: book }));
   } catch (e) {
     return accErrorResponse(e, "[acc-chequebook]");
   }
 }
 
+/** PATCH { id, isActive?, title?, note?, receivedAt? } */
 export async function PATCH(req: Request) {
   const guard = await requirePermission("ACC_CHEQUE");
   if (!guard.ok) return NextResponse.json({ error: guard.error }, { status: guard.status });
   try {
-    const b = await readJson<{ id?: string; isActive?: boolean }>(req);
+    const b = await readJson<{ id?: string; isActive?: boolean; title?: string; note?: string; receivedAt?: string }>(req);
     if (!b.id) throw new AccError("دسته‌چک پیدا نشد", 404);
-    await prisma.accChequeBook.update({ where: { id: b.id }, data: { isActive: !!b.isActive } });
+    const { id, ...rest } = b;
+    await prisma.$transaction((tx) => updateChequeBook(tx, id, rest));
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return accErrorResponse(e, "[acc-chequebook]");
+  }
+}
+
+/** DELETE ?id= — فقط دسته‌چکی که هیچ برگش صادر یا باطل نشده */
+export async function DELETE(req: Request) {
+  const guard = await requirePermission("ACC_CHEQUE");
+  if (!guard.ok) return NextResponse.json({ error: guard.error }, { status: guard.status });
+  try {
+    const id = new URL(req.url).searchParams.get("id") ?? "";
+    const book = await prisma.$transaction((tx) => deleteChequeBook(tx, id));
+    await logActivity({ action: "DELETE", entity: "OTHER", entityId: book.id, entityTitle: "دسته‌چک", summary: `حذف دسته‌چک ${faNum(book.fromSerial)} تا ${faNum(book.toSerial)}` });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return accErrorResponse(e, "[acc-chequebook]");

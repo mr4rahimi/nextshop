@@ -26,6 +26,7 @@ import type { AccCheque, AccChequeDir, AccChequeStatus, Prisma } from "@prisma/c
 import { AccError } from "../errors";
 import { postVoucher, voidVoucher, type Actor, type LineInput } from "../ledger/post";
 import { faNum, formatAmount, toLatinDigits } from "../money";
+import { checkIssueLeaf, serialKey } from "./cheque-books";
 
 type Tx = Prisma.TransactionClient;
 
@@ -114,12 +115,15 @@ export async function createCheque(
   if (input.amount <= 0n) throw new AccError("مبلغ چک باید بیشتر از صفر باشد");
 
   let bankName = input.bankName?.trim() || null;
+  let bookId: string | null = null;
   if (input.direction === "ISSUED") {
     const bank = input.treasuryId ? await tx.accTreasury.findUnique({ where: { id: input.treasuryId } }) : null;
     if (!bank || bank.kind !== "BANK") throw new AccError("چک صادره از کدام حساب بانکی است؟");
     bankName = bankName ?? bank.bankName ?? bank.name;
-    const dup = await tx.accCheque.findFirst({ where: { direction: "ISSUED", treasuryId: bank.id, serialNo } });
+    const dup = (await tx.accCheque.findMany({ where: { direction: "ISSUED", treasuryId: bank.id }, select: { serialNo: true } })).some((c) => serialKey(c.serialNo) === serialKey(serialNo));
     if (dup) throw new AccError(`چک شماره‌ی ${faNum(serialNo)} از این حساب قبلاً صادر شده است`, 409);
+    // برگ باطل‌شده صادر نمی‌شود؛ دسته‌چک از روی شماره (webhesab-parity.md بخش ۳۶)
+    bookId = (await checkIssueLeaf(tx, bank.id, serialNo)) ?? input.chequeBookId ?? null;
   }
   if (!bankName) throw new AccError(`بانک چک ${faNum(serialNo)} را بنویسید`);
 
@@ -138,7 +142,7 @@ export async function createCheque(
       dueDate: input.dueDate,
       partyId: input.partyId,
       treasuryId: input.direction === "ISSUED" ? input.treasuryId! : null,
-      chequeBookId: input.chequeBookId ?? null,
+      chequeBookId: bookId,
       moneyDocId: input.moneyDocId,
       note: input.note?.trim() || null,
       createdById: actor.id ?? null,
@@ -258,25 +262,16 @@ export async function undoLastMove(tx: Tx, chequeId: string, actor: Actor): Prom
 export async function nextChequeSerial(tx: Tx, treasuryId: string): Promise<{ serial: string; bookId: string } | null> {
   const books = await tx.accChequeBook.findMany({ where: { treasuryId, isActive: true }, orderBy: { createdAt: "asc" } });
   if (!books.length) return null;
-  const used = new Set((await tx.accCheque.findMany({ where: { direction: "ISSUED", treasuryId }, select: { serialNo: true } })).map((c) => c.serialNo));
+  // شماره بی صفر اول مقایسه می‌شود؛ برگ‌های باطل‌شده هم مصرف‌شده‌اند (webhesab-parity.md بخش ۳۶)
+  const used = new Set((await tx.accCheque.findMany({ where: { direction: "ISSUED", treasuryId }, select: { serialNo: true } })).map((c) => serialKey(c.serialNo)));
+  for (const l of await tx.accChequeLeaf.findMany({ where: { bookId: { in: books.map((b) => b.id) } }, select: { serialNo: true } })) used.add(serialKey(l.serialNo));
   for (const b of books) {
     const from = BigInt(b.fromSerial);
     const to = BigInt(b.toSerial);
     for (let n = from; n <= to; n++) {
       const s = n.toString().padStart(b.fromSerial.length, "0");
-      if (!used.has(s)) return { serial: s, bookId: b.id };
+      if (!used.has(n.toString())) return { serial: s, bookId: b.id };
     }
   }
   return null;
-}
-
-export async function saveChequeBook(tx: Tx, input: { treasuryId: string; fromSerial: string; toSerial: string }) {
-  const bank = await tx.accTreasury.findUnique({ where: { id: input.treasuryId } });
-  if (!bank || bank.kind !== "BANK") throw new AccError("دسته‌چک مال یک حساب بانکی است");
-  const from = cleanSerial(input.fromSerial);
-  const to = cleanSerial(input.toSerial);
-  if (!/^\d+$/.test(from) || !/^\d+$/.test(to)) throw new AccError("شماره‌ی اول و آخر دسته‌چک عددی است");
-  if (BigInt(to) < BigInt(from)) throw new AccError("شماره‌ی آخر از اول کوچک‌تر است");
-  if (BigInt(to) - BigInt(from) > 500n) throw new AccError("دسته‌چک بیش از ۵۰۰ برگ نمی‌شود؛ شماره‌ها را بررسی کنید");
-  return tx.accChequeBook.create({ data: { treasuryId: bank.id, fromSerial: from, toSerial: to } });
 }

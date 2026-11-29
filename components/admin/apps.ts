@@ -16,7 +16,7 @@ import {
   type LucideIcon,
   CalendarDays, Lock, QrCode, Blocks, MessagesSquare, PackagePlus, Map as MapIcon, Boxes, Tags, Percent, Plug, Bot, ListRestart, ScrollText, SlidersHorizontal, Compass, LayoutTemplate, Star, Type, ShoppingCart, BellRing, Calculator, PanelTop, Scale, Megaphone, Funnel, BadgePercent, PackageSearch, PiggyBank, HeartHandshake, UserRound, GitCompareArrows, Trophy,
   Undo2, TrendingDown, Hammer, Armchair,
-  ThumbsUp, Repeat, BookCopy,
+  ThumbsUp, Repeat, BookCopy, NotebookTabs,
 } from "lucide-react";
 import { INTEG_SECTIONS, type IntegSectionKey } from "@/lib/integration/core/sections";
 
@@ -122,6 +122,7 @@ export const ACCOUNTING_APPS: AppItem[] = [
   { href: "/admin/accounting/purchases/orders", label: "سفارش خرید", icon: ClipboardList, tone: "orange", perm: ["ACC_VIEW", "ACC_PURCHASE", "ACC_INVENTORY"] },
   { href: "/admin/accounting/money", label: "دریافت و پرداخت", icon: ArrowLeftRight, tone: "sky", perm: ["ACC_VIEW", "ACC_TREASURY"], img: "acc-money" },
   { href: "/admin/accounting/cheques", label: "چک‌ها", icon: Banknote, tone: "teal", perm: ["ACC_VIEW", "ACC_CHEQUE"], img: "acc-cheques" },
+  { href: "/admin/accounting/cheques/books", label: "دسته‌چک‌ها", icon: NotebookTabs, tone: "violet", perm: ["ACC_VIEW", "ACC_CHEQUE", "ACC_TREASURY"] },
   { href: "/admin/accounting/expenses", label: "هزینه‌ها", icon: Wallet, tone: "rose", perm: ["ACC_VIEW", "ACC_EXPENSE"], img: "acc-expenses" },
   { href: "/admin/accounting/expenses?kind=INCOME", label: "درآمدها", icon: Coins, tone: "emerald", perm: ["ACC_VIEW", "ACC_TREASURY"], img: "acc-income" },
   { href: "/admin/accounting/installments", label: "اقساط", icon: CalendarClock, tone: "blue", perm: ["ACC_VIEW", "ACC_SALES", "ACC_PURCHASE"], img: "acc-installments" },
