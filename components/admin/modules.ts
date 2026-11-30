@@ -16,7 +16,7 @@
 import {
   Blocks, BookOpen, BriefcaseBusiness, Calculator, ChartColumn, ClipboardList, Cog, Crown, FileText, HandCoins, LayoutDashboard,
   LayoutTemplate, Megaphone, MessageSquare, MessageSquareText, NotebookPen, Package, Palette, Plug, Receipt, SearchCheck, Settings,
-  ShoppingBag, ShoppingCart, SlidersHorizontal, Store, Tags, Users, UsersRound, Warehouse, Wrench, type LucideIcon,
+  Rocket, ShoppingBag, ShoppingCart, SlidersHorizontal, Store, Tags, Users, UsersRound, Warehouse, Wrench, type LucideIcon,
 } from "lucide-react";
 import { INTEG_GROUPS, INTEG_SECTIONS } from "@/lib/integration/core/sections";
 import { TOOLS_APPS, TOOLS_GROUP_BUSINESS, type AppTone } from "./apps";
@@ -51,6 +51,8 @@ export interface AdminModule {
   groups: ModuleGroup[];
   /** پایین ریل (تنظیمات) */
   bottom?: boolean;
+  /** بی منو — کلیک ریل مستقیم به `home` می‌رود (نصب آسان) */
+  direct?: boolean;
 }
 
 const integGroupIcon: Record<string, LucideIcon> = { daily: ShoppingBag, products: Package, price: Tags, setup: Plug };
@@ -378,6 +380,10 @@ export const ADMIN_MODULES: AdminModule[] = [
     ],
   },
   {
+    key: "setup", label: "نصب آسان", short: "نصب آسان", desc: "راه‌اندازی مرحله‌به‌مرحله با راهنما: حسابداری، محصول، پرداخت، بازارگاه و…",
+    icon: Rocket, tone: "fuchsia", home: "/admin/setup", groups: [], bottom: true, direct: true,
+  },
+  {
     key: "system", label: "تنظیمات و سیستم", short: "تنظیمات", desc: "تنظیمات سایت، ادمین‌ها، هوش مصنوعی و بسته",
     icon: Cog, tone: "slate", home: "/admin/system", bottom: true,
     groups: [
@@ -452,7 +458,7 @@ export function filterModules(modules: AdminModule[], open: (href: string) => bo
       const groups = m.groups
         .map((g) => ({ ...g, links: g.links.filter((l) => l.target || open(l.href)) }))
         .filter((g) => g.links.some((l) => !l.target));
-      if (m.key === "home") return open(m.home) ? m : null;
+      if (m.key === "home" || m.direct) return open(m.home) ? m : null;
       if (!groups.length) return null;
       const first = groups[0].links.find((l) => !l.target)!.href;
       return { ...m, groups, home: open(m.home) ? m.home : first };

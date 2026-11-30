@@ -106,7 +106,7 @@ export const ICONS = {
 /** آیکن منوی هر ماژول — کلید `ICONS` */
 export const MODULE_ICON_KEY: Record<string, keyof typeof ICONS> = {
   home: "dashboard", store: "store", accounting: "accounting", integration: "integration",
-  club: "club", worklist: "worklist", tools: "tools", system: "settings",
+  club: "club", worklist: "worklist", tools: "tools", system: "settings", setup: "settings",
 };
 
 /**
@@ -117,7 +117,7 @@ export const MODULE_ICON_KEY: Record<string, keyof typeof ICONS> = {
 export const MENU_GROUPS: NavGroup[] = ADMIN_MODULES.map((m) => ({
   label: m.label,
   items: [
-    { href: m.home, label: m.key === "home" ? "پیشخوان" : `پیشخوان ${m.short}`, icon: MODULE_ICON_KEY[m.key], exact: true },
+    { href: m.home, label: m.key === "home" ? "پیشخوان" : m.direct ? m.label : `پیشخوان ${m.short}`, icon: MODULE_ICON_KEY[m.key], exact: true },
     ...m.groups.map((g) => ({
       href: g.links[0]?.href ?? m.home,
       label: g.label,

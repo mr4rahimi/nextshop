@@ -92,6 +92,14 @@ export default function AdminSiteSettingsPage() {
   const logoInputRef    = useRef<HTMLInputElement>(null);
   const faviconInputRef = useRef<HTMLInputElement>(null);
 
+  // ?tab=sms از «نصب آسان» و لینک‌های راهنما
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    const tabs: string[] = ["general", "social", "advanced", "sms", "wallet", "gateway", "header", "announcement", "products"];
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- آدرس فقط بعد از mount
+    if (t && tabs.includes(t)) setTab(t as Tab);
+  }, []);
+
   useEffect(() => {
     fetch("/api/admin/site-settings").then(r => r.json()).then(d => {
       setSettings({

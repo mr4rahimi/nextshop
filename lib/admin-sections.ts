@@ -174,6 +174,7 @@ export const ADMIN_SECTIONS: AdminSection[] = [
     label: "تنظیمات فروشگاه و گفتگو",
     permissions: ["PANEL_SETTINGS"],
     prefixes: [
+      "/admin/setup", "/api/admin/setup",
       "/admin/site-settings", "/api/admin/site-settings", "/api/admin/store-settings",
       "/admin/chat-settings", "/api/admin/chat-settings",
       "/admin/chat-history", "/api/admin/chat-history",

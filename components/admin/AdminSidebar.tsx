@@ -385,7 +385,7 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
   }, [holdFlyout]);
   const openFlyout = useCallback(
     (el: HTMLElement, m: AdminModule) => {
-      if (!collapsed || !asideRef.current || window.innerWidth < 1024) return;
+      if (!collapsed || !asideRef.current || window.innerWidth < 1024 || m.direct) return;
       holdFlyout();
       const row = el.getBoundingClientRect();
       const aside = asideRef.current.getBoundingClientRect();
@@ -407,6 +407,11 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
   function pickModule(m: AdminModule) {
     // در حالت جمع یا وقتی همین ماژول در پنل است ← پیشخوان ماژول
     if (collapsed && window.innerWidth >= 1024) {
+      router.push(m.home);
+      setFlyout(null);
+      return;
+    }
+    if (m.direct) {
       router.push(m.home);
       setFlyout(null);
       return;
@@ -631,7 +636,7 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
                   ))}
                 </ul>
               )
-            ) : shown?.key === "home" ? (
+            ) : shown?.key === "home" || shown?.direct ? (
               <>
                 <QuickNav activeHref={activeHref} onNavigate={handleNavigate} allowed={allowed} />
                 <p className="flex h-7 items-center px-2.5 text-[10.5px] font-black text-[var(--nav-muted)]">ماژول‌ها</p>

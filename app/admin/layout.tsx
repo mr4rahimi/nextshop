@@ -26,6 +26,7 @@ import OnlineOrderSound from "@/components/admin/orders/OnlineOrderSound";
 import AssistantButton from "@/components/admin/assistant/AssistantButton";
 import DemoShell from "@/components/admin/DemoShell";
 import { useRecordVisit } from "@/components/admin/quickAccess";
+import { SetupNudge, SetupReturnPill } from "@/components/admin/setup/SetupReturnPill";
 
 /**
  * پیام «به این بخش دسترسی ندارید» وقتی proxy صفحه‌ی بسته را به کارتابل برگرداند.
@@ -185,7 +186,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <DemoShell />
             <PlanBanner pathname={pathname} />
             <DeniedBanner pathname={pathname} />
+            <SetupNudge pathname={pathname} />
             {children}
+            <SetupReturnPill pathname={pathname} />
           </main>
         </div>
 

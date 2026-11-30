@@ -921,6 +921,8 @@ model StoreSettings {
   aiSettings               Json? // تنظیمات هوش مصنوعی (کلید GapGPT، مدل، حالت‌های تصویر) — lib/ai/settings.ts
   /// لایسنس امضاشده‌ی گردانوس — lib/plan/license.ts. خالی (و بدون GARDANOS_LICENSE) یعنی همه‌ی امکانات روشن
   licenseToken             String?
+  /// نصب آسان (/admin/setup): نوع کسب‌وکار، مرحله‌های ردشده و تأییدشده‌ی دستی — lib/setup/state.ts
+  setupWizard              Json?
   updatedAt                DateTime @updatedAt
 
   clubEnabled          Boolean @default(false)
