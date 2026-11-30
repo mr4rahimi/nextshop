@@ -19,6 +19,15 @@ export interface ReleaseNote {
 
 export const VERSIONS: ReleaseNote[] = [
   {
+    version: "2.181.1",
+    date: "1405/09/10",
+    tag: "patch",
+    title: "سایدبار هماهنگ با حالت روز و شب",
+    changes: [
+      { type: "improvement", text: "سایدبار پنل و پنجره‌ی شناور منوی جمع‌شده در حالت روز روشن و در حالت شب تیره است؛ با دکمه‌ی ماه/خورشید همراه بقیه‌ی پنل عوض می‌شود." },
+    ],
+  },
+  {
     version: "2.181.0",
     date: "1405/09/10",
     tag: "minor",

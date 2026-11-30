@@ -76,15 +76,18 @@
   --adm-shadow-lg: 0 18px 40px -16px rgb(40 36 120 / 0.22), 0 2px 6px rgb(35 39 90 / 0.05);
   --adm-glow: 0 10px 24px -10px rgb(97 82 227 / 0.55);
 
-  /* ── سایدبار — در هر دو حالت تیره، مثل قاب یک اپ ── */
-  --nav-bg: linear-gradient(180deg, #1d1f4a 0%, #16183a 55%, #121433 100%);
-  --nav-text: rgb(226 228 255 / 0.66);
-  --nav-text-strong: #ffffff;
-  --nav-muted: rgb(200 204 255 / 0.38);
-  --nav-hover: rgb(255 255 255 / 0.06);
-  --nav-active: rgb(255 255 255 / 0.09);
-  --nav-line: rgb(255 255 255 / 0.08);
-  --nav-field: rgb(255 255 255 / 0.06);
+  /* ── سایدبار — روز: روشن؛ شب: تیره (پایین‌تر) ── */
+  --nav-bg: linear-gradient(180deg, #ffffff 0%, #fafaff 55%, #f6f6fd 100%);
+  --nav-rail: #f1f1fa;
+  --nav-text: #4f5579;
+  --nav-text-strong: #171a3a;
+  --nav-muted: #9298b8;
+  --nav-hover: rgb(97 82 227 / 0.06);
+  --nav-active: rgb(97 82 227 / 0.1);
+  --nav-shown: rgb(97 82 227 / 0.13);
+  --nav-line: rgb(35 39 90 / 0.08);
+  --nav-field: rgb(35 39 90 / 0.045);
+  --nav-flyout-shadow: 0 20px 50px -12px rgb(40 36 120 / 0.28);
 }
 
 :root.dark:has(.admin-shell) {
@@ -107,6 +110,16 @@
   --adm-glow: 0 10px 26px -10px rgb(145 134 251 / 0.6);
 
   --nav-bg: linear-gradient(180deg, #14163a 0%, #101231 60%, #0e1029 100%);
+  --nav-rail: rgb(0 0 0 / 0.22);
+  --nav-text: rgb(226 228 255 / 0.66);
+  --nav-text-strong: #ffffff;
+  --nav-muted: rgb(200 204 255 / 0.38);
+  --nav-hover: rgb(255 255 255 / 0.06);
+  --nav-active: rgb(255 255 255 / 0.09);
+  --nav-shown: rgb(255 255 255 / 0.12);
+  --nav-line: rgb(255 255 255 / 0.08);
+  --nav-field: rgb(255 255 255 / 0.06);
+  --nav-flyout-shadow: 0 20px 50px -12px rgb(0 0 0 / 0.55);
 }
 
 .admin-shell {

@@ -146,9 +146,9 @@ function Flyout({ state, activeHref, onHold, onRelease, onNavigate }: {
       onMouseEnter={onHold}
       onMouseLeave={onRelease}
       style={{ top: state.top, right: state.right }}
-      className={`admin-nav-flyout fixed z-[80] max-h-[82vh] overflow-y-auto rounded-2xl border border-white/10 bg-[var(--nav-bg)] p-2 shadow-[0_20px_50px_-12px_rgba(0,0,0,.55)] ${wide ? "w-[34rem]" : "w-64"}`}
+      className={`admin-nav-flyout fixed z-[80] max-h-[82vh] overflow-y-auto rounded-2xl border border-[var(--nav-line)] [background:var(--nav-bg)] p-2 shadow-[var(--nav-flyout-shadow)] ${wide ? "w-[34rem]" : "w-64"}`}
     >
-      <Link href={m.home} onClick={onNavigate} className="mb-1 flex items-center gap-2 rounded-xl px-2.5 py-2 text-[13px] font-black text-white hover:bg-white/[0.07]">
+      <Link href={m.home} onClick={onNavigate} className="mb-1 flex items-center gap-2 rounded-xl px-2.5 py-2 text-[13px] font-black text-[var(--nav-text-strong)] hover:bg-[var(--nav-hover)]">
         <LayoutGrid className="h-4 w-4 text-[var(--nav-muted)]" aria-hidden />
         {m.key === "home" ? "پیشخوان" : `پیشخوان ${m.short}`}
       </Link>
@@ -164,9 +164,9 @@ function Flyout({ state, activeHref, onHold, onRelease, onNavigate }: {
                   href={l.href}
                   target={l.target}
                   onClick={onNavigate}
-                  className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${active ? "bg-white/10 text-white" : "text-white/65 hover:bg-white/[0.06] hover:text-white"}`}
+                  className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${active ? "bg-[var(--nav-active)] text-[var(--nav-text-strong)]" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)]"}`}
                 >
-                  <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${active ? "bg-gradient-to-br from-[#9a8cff] to-[#f06aa0]" : "bg-white/20"}`} />
+                  <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${active ? "bg-gradient-to-br from-[#9a8cff] to-[#f06aa0]" : "bg-[var(--nav-muted)]"}`} />
                   <span className="truncate">{l.label}</span>
                 </Link>
               );
@@ -197,10 +197,10 @@ function GroupBlock({ group, open, onToggle, activeHref, onNavigate }: {
         onClick={onToggle}
         aria-expanded={open}
         className={`group flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-[13px] font-bold transition-colors ${
-          has ? "text-white" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"
+          has ? "text-[var(--nav-text-strong)]" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)]"
         }`}
       >
-        <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg ${has ? "nav-chip-active text-white" : "bg-white/[0.05] text-[var(--nav-text)] group-hover:text-white"}`}>
+        <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg ${has ? "nav-chip-active text-white" : "bg-[var(--nav-field)] text-[var(--nav-text)] group-hover:text-[var(--nav-text-strong)]"}`}>
           <G className="h-[15px] w-[15px]" strokeWidth={2} aria-hidden />
         </span>
         <span className="flex-1 truncate text-right">{group.label}</span>
@@ -220,7 +220,7 @@ function GroupBlock({ group, open, onToggle, activeHref, onNavigate }: {
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
                     className={`relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-[12.5px] font-bold transition-colors ${
-                      active ? "bg-white/[0.09] text-white" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"
+                      active ? "bg-[var(--nav-active)] text-[var(--nav-text-strong)]" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)]"
                     }`}
                   >
                     {active && <span aria-hidden className="absolute -right-[9px] top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-gradient-to-b from-[#9a8cff] to-[#f06aa0]" />}
@@ -256,7 +256,7 @@ function QuickNav({ activeHref, onNavigate, allowed }: { activeHref: string | nu
               href={a.href}
               onClick={onNavigate}
               className={`flex h-9 items-center gap-2.5 rounded-xl px-2.5 text-[12.5px] font-bold transition-colors ${
-                basePath(a.href) === activeHref ? "bg-[var(--nav-active)] text-white" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-white"
+                basePath(a.href) === activeHref ? "bg-[var(--nav-active)] text-[var(--nav-text-strong)]" : "text-[var(--nav-text)] hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)]"
               }`}
             >
               {/* eslint-disable-next-line @next/next/no-img-element -- آیکن ثابت محلی */}
@@ -483,13 +483,13 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
           aria-current={isActive ? "true" : undefined}
           title={collapsed ? undefined : m.label}
           className={`rail-btn group relative flex w-full flex-col items-center gap-1 rounded-xl py-1.5 transition-colors ${
-            isShown ? "text-white" : "text-[var(--nav-text)] hover:text-white"
+            isShown ? "text-[var(--nav-text-strong)]" : "text-[var(--nav-text)] hover:text-[var(--nav-text-strong)]"
           }`}
         >
           {isActive && <span aria-hidden className="absolute -right-2 top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-l-full bg-gradient-to-b from-[#9a8cff] to-[#f06aa0]" />}
           <span
             className={`flex h-10 w-10 items-center justify-center rounded-[12px] transition-all duration-200 ${
-              isActive ? "nav-chip-active text-white" : isShown ? "bg-white/[0.12]" : "group-hover:bg-[var(--nav-hover)]"
+              isActive ? "nav-chip-active text-white" : isShown ? "bg-[var(--nav-shown)]" : "group-hover:bg-[var(--nav-hover)]"
             }`}
           >
             <m.icon className="h-[19px] w-[19px]" strokeWidth={1.9} aria-hidden />
@@ -540,7 +540,7 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
               onClick={toggleCollapsed}
               title={collapsed ? "باز کردن منو (Ctrl+B)" : "جمع کردن منو (Ctrl+B)"}
               aria-label={collapsed ? "باز کردن منو" : "جمع کردن منو"}
-              className="hidden h-9 w-full items-center justify-center rounded-xl text-[var(--nav-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white lg:flex"
+              className="hidden h-9 w-full items-center justify-center rounded-xl text-[var(--nav-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)] lg:flex"
             >
               {collapsed ? <PanelRightOpen className="h-[18px] w-[18px]" aria-hidden /> : <PanelRightClose className="h-[18px] w-[18px]" aria-hidden />}
             </button>
@@ -557,14 +557,14 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
         <div className="nav-panel flex min-w-0 flex-1 flex-col">
           <div className="flex h-16 flex-shrink-0 items-center gap-2 px-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[14px] font-black text-white">{results ? "جستجو در پنل" : shown?.label ?? "پنل مدیریت"}</p>
+              <p className="truncate text-[14px] font-black text-[var(--nav-text-strong)]">{results ? "جستجو در پنل" : shown?.label ?? "پنل مدیریت"}</p>
               <p className="truncate text-[11px] font-bold text-[var(--nav-muted)]">{results ? `${results.length.toLocaleString("fa-IR")} نتیجه` : storeName || "مدیریت فروشگاه"}</p>
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="بستن منو"
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-[var(--nav-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white lg:hidden"
+              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-[var(--nav-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)] lg:hidden"
             >
               <X className="h-5 w-5" aria-hidden />
             </button>
@@ -587,7 +587,7 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
                 data-lpignore="true"
                 placeholder="جستجو در همه‌ی بخش‌ها…"
                 aria-label="جستجو در منو"
-                className="h-full w-full appearance-none rounded-xl border border-[var(--nav-line)] bg-[var(--nav-field)] pl-8 pr-10 text-[13px] font-bold text-white transition-[border-color,background-color,box-shadow] placeholder:font-medium placeholder:text-[var(--nav-muted)] focus:border-[#9a8cff]/60 focus:bg-white/[0.09] focus:outline-none focus:ring-4 focus:ring-[#9a8cff]/15 [&::-webkit-search-cancel-button]:hidden"
+                className="h-full w-full appearance-none rounded-xl border border-[var(--nav-line)] bg-[var(--nav-field)] pl-8 pr-10 text-[13px] font-bold text-[var(--nav-text-strong)] transition-[border-color,background-color,box-shadow] placeholder:font-medium placeholder:text-[var(--nav-muted)] focus:border-[#9a8cff]/60 focus:bg-[var(--nav-active)] focus:outline-none focus:ring-4 focus:ring-[#9a8cff]/15 [&::-webkit-search-cancel-button]:hidden"
               />
               {query && (
                 <button
@@ -597,7 +597,7 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
                     searchRef.current?.focus();
                   }}
                   aria-label="پاک کردن جستجو"
-                  className="absolute inset-y-0 left-0 flex w-8 items-center justify-center text-[var(--nav-muted)] hover:text-white"
+                  className="absolute inset-y-0 left-0 flex w-8 items-center justify-center text-[var(--nav-muted)] hover:text-[var(--nav-text-strong)]"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden />
                 </button>
@@ -617,7 +617,7 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
                         href={link.href}
                         target={link.target}
                         onClick={handleNavigate}
-                        className="flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-[var(--nav-text)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white"
+                        className="flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-[var(--nav-text)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)]"
                       >
                         <LinkIcon href={link.href} fallback={group.icon} size={20} />
                         <span className="min-w-0 flex-1">
@@ -641,9 +641,9 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
                       <button
                         type="button"
                         onClick={() => setView(m.key)}
-                        className="group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-right text-[var(--nav-text)] transition-colors hover:bg-[var(--nav-hover)] hover:text-white"
+                        className="group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-right text-[var(--nav-text)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)]"
                       >
-                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px] bg-white/[0.06]">
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px] bg-[var(--nav-field)]">
                           <m.icon className="h-4 w-4" aria-hidden />
                         </span>
                         <span className="min-w-0 flex-1">
@@ -663,10 +663,10 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
                   onClick={handleNavigate}
                   aria-current={pathname === basePath(shown.home) ? "page" : undefined}
                   className={`mb-1.5 flex h-10 items-center gap-2.5 rounded-xl px-2.5 text-[13px] font-black transition-colors ${
-                    pathname === basePath(shown.home) ? "bg-[var(--nav-active)] text-white" : "text-white/85 hover:bg-[var(--nav-hover)] hover:text-white"
+                    pathname === basePath(shown.home) ? "bg-[var(--nav-active)] text-[var(--nav-text-strong)]" : "text-[var(--nav-text-strong)] hover:bg-[var(--nav-hover)] hover:text-[var(--nav-text-strong)]"
                   }`}
                 >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/[0.08]">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--nav-field)]">
                     <LayoutGrid className="h-[15px] w-[15px]" aria-hidden />
                   </span>
                   پیشخوان {shown.short}
@@ -688,9 +688,9 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
           </nav>
 
           <div className="flex-shrink-0 border-t border-[var(--nav-line)] p-2.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
-            <div className="flex items-center gap-2 rounded-xl bg-white/[0.05] p-1.5 pr-2.5 ring-1 ring-inset ring-white/[0.06]">
+            <div className="flex items-center gap-2 rounded-xl bg-[var(--nav-field)] p-1.5 pr-2.5 ring-1 ring-inset ring-[var(--nav-line)]">
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[12.5px] font-black text-white">{me?.name || "مدیر"}</p>
+                <p className="truncate text-[12.5px] font-black text-[var(--nav-text-strong)]">{me?.name || "مدیر"}</p>
                 <p className="truncate text-[10.5px] font-bold text-[var(--nav-muted)]">{me?.roleTitle || (me?.isUnrestricted ? "دسترسی کامل" : " ")}</p>
               </div>
               <button
@@ -713,12 +713,12 @@ export default function AdminSidebar({ mobileOpen, onClose, storeName }: { mobil
       <style>{`
         .admin-nav {
           background: var(--nav-bg);
-          box-shadow: inset 1px 0 0 rgb(255 255 255 / 0.04);
+          box-shadow: inset 1px 0 0 var(--nav-line);
           width: min(21rem, 92vw);
           transition: width .24s cubic-bezier(.4,0,.2,1), transform .3s cubic-bezier(.32,.72,0,1);
         }
         @media (min-width: 1024px) { .admin-nav { width: 19.5rem; } }
-        .nav-rail { background: rgb(0 0 0 / 0.22); border-left: 1px solid var(--nav-line); }
+        .nav-rail { background: var(--nav-rail); border-left: 1px solid var(--nav-line); }
         .nav-panel { transition: opacity .16s ease; }
         .nav-chip-active {
           background: var(--adm-grad);
