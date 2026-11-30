@@ -217,7 +217,7 @@ async function settings() {
   await prisma.storeSettings.upsert({ where: { id: "singleton" }, update: data, create: { id: "singleton", ...data } });
   await prisma.integSettings.upsert({ where: { id: "singleton" }, update: { workerEnabled: true }, create: { id: "singleton" } });
   for (const p of [
-    { code: "hesaban", name: "وب‌حسابان", type: "ACCOUNTING" as const },
+    { code: "hesaban", name: "وب‌حسابان", type: "ACCOUNTING" as const, isActive: false },
     ...DEMO_MARKETPLACES.map((m) => ({ code: m.code, name: m.name, type: "MARKETPLACE" as const })),
   ]) {
     await prisma.integPlatform.upsert({ where: { code: p.code }, update: { name: p.name, type: p.type }, create: p });

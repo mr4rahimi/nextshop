@@ -7,7 +7,8 @@ const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter } as any);
 
 const PLATFORMS = [
-  { code: "hesaban",   name: "وب‌حسابان",  type: "ACCOUNTING" as const, logoUrl: null },
+  // حسابداری بیرونی پیش‌فرض خاموش است — هر کس لازم دارد از «یکپارچه‌سازی ← تنظیمات» روشنش می‌کند
+  { code: "hesaban",   name: "وب‌حسابان",  type: "ACCOUNTING" as const, logoUrl: null, isActive: false },
   { code: "basalam",   name: "باسلام",      type: "MARKETPLACE" as const, logoUrl: null },
   { code: "digikala",  name: "دیجیکالا",   type: "MARKETPLACE" as const, logoUrl: null },
   { code: "divar",     name: "دیوار",       type: "MARKETPLACE" as const, logoUrl: null },

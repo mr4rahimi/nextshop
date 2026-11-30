@@ -24,7 +24,11 @@ interface OrderRow {
   autoInvoice: boolean;
   createdAt: string;
   mapping: { id: string; links: MappingLink[] } | null;
+  /** فقط در حسابداری داخلی — فاکتور فروش صادرشده‌ی همین قلم */
+  accInvoice?: { id: string; number: number | null } | null;
 }
+
+type Accounting = "internal" | "hesaban" | "none";
 
 const STATUS_CFG: Record<OrderRow["status"], { label: string; cls: string }> = {
   PENDING:       { label: "در صف فاکتور", cls: "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300" },
@@ -69,6 +73,8 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
   const [busy,     setBusy]     = useState(false);
   const [msg,      setMsg]      = useState<string | null>(null);
   const [settings, setSettings] = useState<InvoiceSettings | null>(null);
+  const [accounting, setAccounting] = useState<Accounting | null>(null);
+  const internal = accounting === "internal";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,6 +88,7 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
       setRows(data.rows ?? []);
       setCounts(data.counts ?? {});
       setSettings(data.invoiceSettings ?? null);
+      setAccounting(data.accounting ?? "none");
       setSelected(new Set());
     } finally {
       setLoading(false);
@@ -130,9 +137,11 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
             <HelpButton topic="integrationOrders" />
           </div>
           <p className="text-xs text-gray-500 mt-1">
-            هر ردیف یک قلم از یک سفارش است. ردیف‌های «نیازمند نگاشت» فاکتور نخورده‌اند چون
-            محصولشان به کالای حسابداری وصل نیست. شیوه‌ی ثبت فاکتور (خودکار یا دستی) را از
-            تنظیمات اتصال حسابان انتخاب کنید.
+            {accounting === "hesaban"
+              ? "هر ردیف یک قلم از یک سفارش است. ردیف‌های «نیازمند نگاشت» فاکتور نخورده‌اند چون محصولشان به کالای حسابداری وصل نیست. شیوه‌ی ثبت فاکتور (خودکار یا دستی) را از تنظیمات اتصال حسابان انتخاب کنید."
+              : internal
+                ? "هر ردیف یک قلم از یک سفارش است و خودکار در حسابداری پنل فاکتور می‌شود. ردیف‌های «نیازمند نگاشت» فاکتور نخورده‌اند چون محصولشان به محصول سایت وصل نیست؛ بعد از نگاشت، انتخابشان کنید و «ثبت فاکتور» بزنید."
+                : "هر ردیف یک قلم از سفارش‌های بازارگاه‌هاست. ردیف‌های «نیازمند نگاشت» محصولشان به محصول سایت وصل نیست."}
           </p>
         </div>
         <button
@@ -171,7 +180,7 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
           className="px-3 py-2 rounded-xl border border-gray-200 dark:border-white/[0.08] bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-white"
         >
           <option value="">همه پلتفرم‌ها</option>
-          <option value="shop">سایت</option>
+          {!internal && <option value="shop">سایت</option>}
           {platforms.map(p => <option key={p.code} value={p.code}>{p.name}</option>)}
         </select>
 
@@ -191,13 +200,13 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
             >
               ثبت فاکتور ({selected.size.toLocaleString("fa-IR")})
             </button>
-            <button
+            {!internal && <button
               onClick={() => void act("retry")}
               disabled={busy}
               className="px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-bold hover:bg-blue-700 disabled:opacity-50"
             >
               بازگرداندن به صف
-            </button>
+            </button>}
             <button
               onClick={() => void act("cancel")}
               disabled={busy}
@@ -215,7 +224,7 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
         </div>
       )}
 
-      {settings && !settings.enabled && (
+      {accounting === "hesaban" && settings && !settings.enabled && (
         <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-900/10 text-amber-700 dark:text-amber-300 text-sm">
           ثبت فاکتور فروش غیرفعال است — هیچ سفارشی فاکتور نمی‌خورد.{" "}
           <Link href="/admin/integration/connections/hesaban" className="underline font-bold">
@@ -224,7 +233,7 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
         </div>
       )}
 
-      {settings?.enabled && settings.mode === "MANUAL" && (
+      {accounting === "hesaban" && settings?.enabled && settings.mode === "MANUAL" && (
         <div className="p-3 rounded-xl bg-gray-50 dark:bg-white/[0.03] text-gray-600 dark:text-gray-300 text-sm">
           شیوه ثبت فاکتور روی <b>دستی</b> است — سفارش‌ها خودکار فاکتور نمی‌شوند.
           ردیف‌ها را انتخاب کنید و «ثبت فاکتور» بزنید.
@@ -285,7 +294,7 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
                             </Link>
                           </div>
                         )}
-                        {!r.autoInvoice && (r.status === "PENDING" || r.status === "NEEDS_MAPPING") && (
+                        {!internal && !r.autoInvoice && (r.status === "PENDING" || r.status === "NEEDS_MAPPING") && (
                           <div className="text-[11px] text-orange-600 dark:text-orange-400 mt-1">
                             دیر دریافت شد (بیش از ۴۸ ساعت بعد از ثبت) — خودکار فاکتور نمی‌شود و از موجودی کم نشد.
                             اگر در حسابداری ثبت نشده، «ثبت فاکتور» بزنید.
@@ -297,7 +306,7 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
                             برای ثبت، انتخابش کنید و «ثبت فاکتور» بزنید.
                           </div>
                         )}
-                        {hesabanLink && (
+                        {!internal && hesabanLink && (
                           <div className="text-[11px] text-gray-400 mt-1" dir="ltr">
                             حسابان: {hesabanLink.externalId}
                           </div>
@@ -315,6 +324,14 @@ export default function OrdersClient({ platforms }: { platforms: { code: string;
                         <span className={`inline-block px-2.5 py-1 rounded-lg text-xs font-bold ${cfg.cls}`}>
                           {cfg.label}
                         </span>
+                        {r.accInvoice && (
+                          <Link
+                            href={`/admin/accounting/invoices/${r.accInvoice.id}`}
+                            className="block mt-1 text-[11px] font-bold text-blue-600 hover:underline whitespace-nowrap"
+                          >
+                            فاکتور {r.accInvoice.number != null ? r.accInvoice.number.toLocaleString("fa-IR") : ""}
+                          </Link>
+                        )}
                       </td>
                       <td className="p-3 whitespace-nowrap text-xs text-gray-400">
                         {shortDate(r.orderedAt ?? r.createdAt)}

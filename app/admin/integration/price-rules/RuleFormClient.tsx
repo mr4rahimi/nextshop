@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 // لیست پیش‌فرض — در زمان اجرا با پلتفرم‌های دیتابیس جایگزین می‌شود
 const DEFAULT_PLATFORMS = [
   { code: "shop",    label: "فروشگاه" },
-  { code: "hesaban", label: "وب‌حسابان" },
   { code: "basalam", label: "باسلام" },
 ];
 

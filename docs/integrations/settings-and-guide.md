@@ -54,6 +54,16 @@
 `purchasePriceSource = HESABAN` در پایگاه داده یعنی «از حسابداری»؛ در حالت داخلی همان مقدار
 از بهای خرید داخلی پر می‌شود (`/api/integration/pricing/resync` بی `platformCode`).
 
+### سفارش‌های بازارگاه در حالت داخلی و پنهان بودن حسابان (۲.۱۸۱.۰)
+
+- `IntegPlatform(hesaban).isActive` پیش‌فرض `false` است (seed و دمو)؛ مهاجرت `20261209090000_hesaban_hidden_by_default`
+  آن را جز در حالت `HESABAN` یا (بی‌حالت داخلی) اتصال برقرار خاموش کرد. `lib/accounting/setup.ts` با راه‌اندازی داخلی خاموشش می‌کند.
+  روشن کردن: «یکپارچه‌سازی ← تنظیمات ← حسابداری بیرونی».
+- `/api/integration/orders` در حالت `INTERNAL` وضعیت مؤثر را از `AccInvoice(sourceKey=integ:<id>:sale, ISSUED)` و
+  `AccEvent(dedupeKey همان)` می‌سازد (`IntegOrder.status` فقط مسیر حسابان است و در داخلی PENDING می‌ماند)؛ ردیف‌های `shop` نمی‌آیند.
+  «ثبت فاکتور» رویداد `SALE_ISSUED` را می‌سازد/به صف برمی‌گرداند و همان لحظه dispatch می‌کند؛ «لغو» `SALE_VOIDED` می‌زند.
+  هشدار «ثبت فاکتور فروش غیرفعال است» فقط وقتی حسابان روشن و متصل است. `queueShopOrderForInvoicing` در داخلی ردیف نمی‌سازد.
+
 ### یکسان‌سازی موجودی سایت با کاردکس (منبع `internal`، ۲.۱۸۰.۰)
 
 در حالت داخلی `Product.stock` تفاضلی است؛ موجودی‌ای که پیش از روشن شدن حسابداری در سایت بود زیر خریدها می‌ماند و

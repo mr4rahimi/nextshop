@@ -43,6 +43,8 @@ function readMode(config: InvoiceConfig): InvoiceMode {
 
 // ثبت ردیف‌های فاکتور برای سفارش سایت (در اولین گذار به CONFIRMED صدا زده می‌شود)
 export async function queueShopOrderForInvoicing(orderId: string): Promise<void> {
+  // ردیف «shop» فقط برای فاکتور حسابان است؛ با حسابداری داخلی فروش سایت از خود سفارش فاکتور می‌شود
+  if (!(await isHesabanInvoicingAllowed())) return;
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     include: {

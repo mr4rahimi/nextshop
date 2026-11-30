@@ -38,6 +38,8 @@ export async function activateInternal(input: { jalaliYear: number; actor: Actor
       await createTreasury(tx, { kind: "CASH", name: "صندوق فروشگاه" });
     }
     await ensureDefaultWarehouse(tx);
+    // حسابان دیگر به کار نمی‌آید — نامش در یکپارچه‌سازی نیاید (از تنظیمات دوباره روشن می‌شود)
+    await tx.integPlatform.updateMany({ where: { code: "hesaban" }, data: { isActive: false } });
     await tx.accSettings.upsert({
       where: { id: "singleton" },
       update: { mode: "INTERNAL", modeChangedAt: new Date(), modeChangedBy: input.actor.name, currentYearId: year.id },
