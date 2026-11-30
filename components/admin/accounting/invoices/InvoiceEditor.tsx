@@ -600,6 +600,7 @@ export default function InvoiceEditor({
                 value={null}
                 onChange={(p) => p && setBatchParties((x) => (x.some((y) => y.party.id === p.id) ? x : [...x, { party: p, factor: "1" }]))}
                 canCreate
+                otherRoles
                 role={salesSide ? "customer" : "supplier"}
               />
               {batchParties.length > 0 && (
@@ -629,7 +630,7 @@ export default function InvoiceEditor({
               </p>
             </div>
           ) : (
-            <PartyPicker value={party} onChange={setParty} canCreate role={salesSide ? "customer" : "supplier"} />
+            <PartyPicker value={party} onChange={setParty} canCreate otherRoles role={salesSide ? "customer" : "supplier"} />
           )}
         </Field>
         <Field label="تاریخ">

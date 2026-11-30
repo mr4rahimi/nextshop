@@ -18,7 +18,18 @@ export interface PartyOption {
   name: string;
   mobile: string | null;
   balance?: string;
+  isCustomer?: boolean;
+  isSupplier?: boolean;
+  isEmployee?: boolean;
+  isMarketplace?: boolean;
 }
+
+const ROLE_LABEL: [keyof PartyOption, string][] = [
+  ["isCustomer", "مشتری"],
+  ["isSupplier", "عرضه‌کننده"],
+  ["isEmployee", "کارمند"],
+  ["isMarketplace", "بازارگاه"],
+];
 
 interface Props {
   value: PartyOption | null;
@@ -28,12 +39,18 @@ interface Props {
   canCreate?: boolean;
   role?: "customer" | "supplier" | "employee" | "marketplace";
   compact?: boolean;
+  /**
+   * با جستجو، اشخاصِ نقش‌های دیگر هم زیر «سایر اشخاص» بیایند — مثلاً خرید کالای
+   * دست‌دوم از مشتری در فاکتور خرید (webhesab-parity.md بخش ۳۸).
+   */
+  otherRoles?: boolean;
 }
 
-export default function PartyPicker({ value, onChange, placeholder = "نام، موبایل یا کد شخص", canCreate, role, compact }: Props) {
+export default function PartyPicker({ value, onChange, placeholder = "نام، موبایل یا کد شخص", canCreate, role, compact, otherRoles }: Props) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<PartyOption[]>([]);
+  const [others, setOthers] = useState<PartyOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState<{ name: string; mobile: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,17 +63,24 @@ export default function PartyPicker({ value, onChange, placeholder = "نام، �
       try {
         const p = new URLSearchParams({ take: "12" });
         if (q.trim()) p.set("q", q.trim());
+        const wide = otherRoles && role && q.trim() ? new URLSearchParams(p) : null;
         if (role) p.set("role", role);
-        const d = await api<{ parties: PartyOption[] }>(`/api/admin/accounting/parties?${p}`);
+        const [d, w] = await Promise.all([
+          api<{ parties: PartyOption[] }>(`/api/admin/accounting/parties?${p}`),
+          wide ? api<{ parties: PartyOption[] }>(`/api/admin/accounting/parties?${wide}`) : Promise.resolve({ parties: [] as PartyOption[] }),
+        ]);
         setItems(d.parties);
+        const seen = new Set(d.parties.map((x) => x.id));
+        setOthers(w.parties.filter((x) => !seen.has(x.id)).slice(0, 6));
       } catch {
         setItems([]);
+        setOthers([]);
       } finally {
         setLoading(false);
       }
     }, 200);
     return () => clearTimeout(h);
-  }, [q, open, role]);
+  }, [q, open, role, otherRoles]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -88,6 +112,30 @@ export default function PartyPicker({ value, onChange, placeholder = "نام، �
       setError(e instanceof Error ? e.message : "ساخته نشد");
     }
   }
+
+  const roles = (p: PartyOption) => ROLE_LABEL.filter(([k]) => p[k]).map(([, l]) => l).join("، ");
+  const row = (p: PartyOption, other = false) => (
+    <button
+      key={p.id}
+      type="button"
+      onClick={() => {
+        onChange(p);
+        setOpen(false);
+        setQ("");
+      }}
+      className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-right hover:bg-gray-50 dark:hover:bg-white/5 border-b border-gray-50 dark:border-white/5 last:border-0"
+    >
+      <span className="min-w-0">
+        <span className="block text-sm font-bold text-gray-900 dark:text-white truncate">{p.name}</span>
+        <span className="block text-[10px] text-gray-400">
+          کد {faNum(p.code)}
+          {p.mobile && <> · <span dir="ltr">{faNum(p.mobile)}</span></>}
+          {other && roles(p) && <> · {roles(p)}</>}
+        </span>
+      </span>
+      {p.balance !== undefined && <BalanceLabel balance={p.balance} />}
+    </button>
+  );
 
   if (value) {
     return (
@@ -121,28 +169,14 @@ export default function PartyPicker({ value, onChange, placeholder = "نام، �
       {open && (
         <div className="absolute z-30 mt-1 w-full min-w-[260px] rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-white/10 shadow-xl max-h-80 overflow-y-auto">
           {loading && !items.length && <p className="px-3 py-3 text-xs text-gray-400">در حال جستجو…</p>}
-          {items.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => {
-                onChange(p);
-                setOpen(false);
-                setQ("");
-              }}
-              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-right hover:bg-gray-50 dark:hover:bg-white/5 border-b border-gray-50 dark:border-white/5 last:border-0"
-            >
-              <span className="min-w-0">
-                <span className="block text-sm font-bold text-gray-900 dark:text-white truncate">{p.name}</span>
-                <span className="block text-[10px] text-gray-400">
-                  کد {faNum(p.code)}
-                  {p.mobile && <> · <span dir="ltr">{faNum(p.mobile)}</span></>}
-                </span>
-              </span>
-              {p.balance !== undefined && <BalanceLabel balance={p.balance} />}
-            </button>
-          ))}
-          {!loading && !items.length && !creating && <p className="px-3 py-3 text-xs text-gray-400">کسی پیدا نشد.</p>}
+          {items.map((p) => row(p))}
+          {others.length > 0 && (
+            <>
+              <p className="px-3 pt-2.5 pb-1 text-[10px] font-bold text-gray-400 bg-gray-50 dark:bg-white/5">سایر اشخاص — با ثبت فاکتور، نقش تازه به شخص اضافه می‌شود</p>
+              {others.map((p) => row(p, true))}
+            </>
+          )}
+          {!loading && !items.length && !others.length && !creating && <p className="px-3 py-3 text-xs text-gray-400">کسی پیدا نشد.</p>}
           {canCreate && !creating && (
             <button
               type="button"

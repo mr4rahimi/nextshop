@@ -197,6 +197,12 @@ export async function saveInvoice(tx: Tx, id: string | null, input: InvoiceInput
   const party = await tx.accParty.findUnique({ where: { id: partyId } });
   if (!party) throw new AccError("طرف حساب پیدا نشد", 404);
   if (!party.isActive) throw new AccError(`«${party.name}» غیرفعال است`);
+  // خرید از مشتری (کالای دست‌دوم) یا فروش به عرضه‌کننده — webhesab-parity.md بخش ۳۸:
+  // با صدور فاکتور، نقش طرف معامله به شخص اضافه می‌شود تا بعداً در همان فهرست پیدا شود.
+  if (issue && type !== "PROFORMA") {
+    const roleFlag = salesSide ? { isCustomer: true } : { isSupplier: true };
+    if (salesSide ? !party.isCustomer : !party.isSupplier) await tx.accParty.update({ where: { id: party.id }, data: roleFlag });
+  }
 
   const year = issue ? await assertPostable(tx, input.date) : await yearForDate(tx, input.date);
   if (!year) throw new AccError("برای این تاریخ سال مالی تعریف نشده است");
