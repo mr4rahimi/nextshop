@@ -24,6 +24,7 @@ const TABS = [
   { href: "/admin/accounting/inventory/serials", label: "سریال" },
   { href: "/admin/accounting/inventory/warehouses", label: "انبارها" },
   { href: "/admin/accounting/inventory/opening", label: "اول دوره" },
+  { href: "/admin/accounting/inventory/shop-sync", label: "یکسان‌سازی سایت" },
 ];
 
 export default function InventoryTabs() {

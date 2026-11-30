@@ -118,6 +118,11 @@ export default function InventoryClient() {
           <RefreshCw className={`h-4 w-4 ${busy === "resync" ? "animate-spin" : ""}`} aria-hidden />
           {note.action}
         </button>
+        {source === "internal" && (
+          <Link href="/admin/accounting/inventory/shop-sync" className={btn.soft}>
+            یکسان‌سازی موجودی سایت با حسابداری
+          </Link>
+        )}
       </Card>
 
       <div className="flex flex-wrap items-center gap-3">

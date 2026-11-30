@@ -11,6 +11,7 @@ import { faNum, formatAmount } from "../money";
 import { INVOICE_TYPE_LABELS } from "../invoices/calc";
 import { recalcPaid } from "../cash/allocation";
 import { resyncStockRows } from "../inventory/stock";
+import { shopStockPreview } from "../inventory/shop-sync";
 import { todayKey } from "../dates";
 import type { Db } from "./common";
 
@@ -396,6 +397,18 @@ export async function ledgerHealth(db: Db, opts: HealthOpts): Promise<{ checks: 
     { key: "noTitle", group: "stock", title: "کالای بدون نام", severity: "info", hint: "در فاکتور و گزارش فقط کد دیده می‌شود." },
     map(noTitle, (r) => ({ label: r.code, detail: "بی نام", href: `${A}/inventory/${r.id}` })),
   );
+
+  // موجودی سایت با کاردکس انبارهای قابل فروش — فقط حالت داخلی (inventory-items.md بخش ۱۷)
+  if (settings?.mode === "INTERNAL") {
+    const shop = await shopStockPreview(db);
+    push(
+      { key: "shopDrift", group: "stock", title: "موجودی سایت با حسابداری یکی نیست", severity: "warn", hint: "سایت و بازارگاه‌ها عددی غیر از موجودی انبارهای قابل فروش نشان می‌دهند؛ معمولاً موجودی‌ای که پیش از روشن کردن حسابداری در سایت بود. در «یکسان‌سازی موجودی سایت» پیش‌نمایش را ببینید و یکی کنید.", more: `${A}/inventory/shop-sync` },
+      {
+        total: shop.rows.length,
+        rows: shop.rows.slice(0, LIMIT).map((r) => ({ label: r.title, detail: `سایت ${faNum(r.site)} / حسابداری ${faNum(r.target)}`, href: `${A}/inventory/${r.itemId}` })),
+      },
+    );
+  }
 
   // ── سایر ──
   push(

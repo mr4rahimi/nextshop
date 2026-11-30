@@ -126,6 +126,7 @@ const TOPIC_PAGES: Record<string, string> = {
   clubLegacy: "/admin/club/legacy",
   accountingPriceCheck: "/admin/accounting/price-check",
   accountingPosClose: "/admin/accounting/pos?tab=shifts",
+  accountingShopSync: "/admin/accounting/inventory/shop-sync",
   tools: "/admin/tools",
   toolsEmployee: "/admin/tools/employee-cost",
   toolsText: "/admin/tools/text-counter",

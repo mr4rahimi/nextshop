@@ -198,6 +198,7 @@ export const ADMIN_MODULES: AdminModule[] = [
           { href: "/admin/accounting/inventory/prices", label: "قیمت فروشگاه" },
           { href: "/admin/accounting/inventory/online-prices", label: "قیمت فروش آنلاین" },
           { href: "/admin/accounting/inventory/opening", label: "موجودی اول دوره" },
+          { href: "/admin/accounting/inventory/shop-sync", label: "یکسان‌سازی موجودی سایت", keywords: "موجودی سایت حسابداری کاردکس اختلاف بازارگاه باسلام هم‌ترازی" },
           { href: "/admin/accounting/inventory/valuation", label: "ارزیابی موجودی" },
           { href: "/admin/tools/reorder", label: "نقطه‌ی سفارش" },
           { href: "/admin/tools/stock-capital", label: "سرمایه‌ی انبار" },
