@@ -6,6 +6,7 @@ import { submitToIndexNow, productUrl } from "@/lib/indexnow";
 import { logActivityAsync } from "@/lib/activity";
 import { slugify } from "@/lib/slug";
 import { getCategorySubtreeIds } from "@/lib/category-data";
+import { inCategoriesWhere, cleanExtraIds, resetExtraCategoriesCache } from "@/lib/extra-categories";
  
 // ─── GET /api/admin/products ──────────────────────────────────────────────────
 export const runtime = "nodejs";
@@ -43,7 +44,8 @@ export async function GET(req: Request) {
   }
 
   // محصول فقط به زیردسته وصل است؛ دسته‌ی مادر با نوادگانش جستجو می‌شود
-  if (categoryId) where.categoryId = { in: await getCategorySubtreeIds(categoryId) };
+  // اصلی یا فرعی (docs/features/extra-categories.md)
+  if (categoryId) (where.AND = where.AND ?? []).push(await inCategoriesWhere(await getCategorySubtreeIds(categoryId)));
   if (brand)     where.brand    = { title: brand };
 
   if (status === "active")   where.isActive = true;
@@ -55,11 +57,11 @@ export async function GET(req: Request) {
 
   // فیلترهای سئو — فقط محصولات فعال، چون غیرفعال‌ها در گوگل نیستند
   const blank = (f: "seoTitle" | "seoDescription" | "mainImage") => ({ OR: [{ [f]: null }, { [f]: "" }] });
-  if (status === "noseotitle") { where.isActive = true; where.AND = [blank("seoTitle")]; }
-  if (status === "nometa")     { where.isActive = true; where.AND = [blank("seoDescription")]; }
+  if (status === "noseotitle") { where.isActive = true; (where.AND = where.AND ?? []).push(blank("seoTitle")); }
+  if (status === "nometa")     { where.isActive = true; (where.AND = where.AND ?? []).push(blank("seoDescription")); }
   if (status === "noprice")    { where.isActive = true; where.price = 0; }
   // برخلاف فیلترهای سئو، غیرفعال‌ها هم می‌آیند: محصولی که برای نبود عکس خاموش مانده باید پیدا شود
-  if (status === "noimage")    { where.AND = [blank("mainImage")]; }
+  if (status === "noimage")    { (where.AND = where.AND ?? []).push(blank("mainImage")); }
 
   if (attrValues.length > 0) {
     where.attributes = { some: { attributeValueId: { in: attrValues } } };
@@ -188,12 +190,18 @@ export async function POST(req: Request) {
           value:      s.value,
         })),
       },
+
+      // دسته‌های فرعی (docs/features/extra-categories.md)
+      extraCategories: {
+        create: cleanExtraIds(body.extraCategoryIds, body.categoryId).map((categoryId) => ({ categoryId })),
+      },
     },
     include: {
       images: true,
       specs:  { include: { specItem: true } },
     },
   });
+    resetExtraCategoriesCache();
   } catch (e: any) {
     console.error("[products POST] ایجاد محصول شکست خورد:", e?.code, e?.message);
     if (e?.code === "P2002") {

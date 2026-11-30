@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { extraCategoryGroups } from "@/lib/extra-categories";
 import { Metadata } from "next";
 import { prisma } from "@/lib/prisma";
 import { serialize } from "@/lib/serialize";
@@ -325,6 +326,8 @@ async function getProduct(slug: string) {
       categoryRelated,
       brandRelated,
       manualRelated,
+      // «خودرو: پژو ۲۰۶، تیبا» (docs/features/extra-categories.md)
+      extraGroups: await extraCategoryGroups(product.id),
 
       reviewStats: {
         distribution,

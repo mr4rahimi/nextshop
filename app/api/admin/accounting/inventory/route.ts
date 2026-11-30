@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { inCategoriesWhere, hasExtraCategories } from "@/lib/extra-categories";
+import { getCategorySubtreeIds } from "@/lib/category-data";
+import { categoryOptions } from "@/lib/category-tree";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { serialize } from "@/lib/serialize";
@@ -10,6 +13,17 @@ import { ensureDefaultWarehouse } from "@/lib/accounting/inventory/docs";
 import { itemLinks } from "@/lib/accounting/inventory/to-product";
 import { rangeFrom } from "@/lib/accounting/api";
 import { displayValue } from "@/lib/accounting/inventory/specs";
+
+/** دسته‌هایی که دسته‌ی فرعی محصولی‌اند، با مسیر کامل — خالی یعنی فیلتر دیده نمی‌شود */
+async function siteCategoryOptions() {
+  if (!(await hasExtraCategories())) return [];
+  const [cats, used] = await Promise.all([
+    prisma.category.findMany({ orderBy: { sortOrder: "asc" }, select: { id: true, title: true, parentId: true } }),
+    prisma.productExtraCategory.groupBy({ by: ["categoryId"], _count: { _all: true } }),
+  ]);
+  const n = new Map(used.map((u) => [u.categoryId, u._count._all]));
+  return categoryOptions(cats).filter((c) => n.has(c.id)).map((c) => ({ id: c.id, label: c.label, n: n.get(c.id)! }));
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -73,6 +87,16 @@ export async function GET(req: Request) {
   if (specFieldId && specValue) {
     const models = await prisma.accModelSpec.findMany({ where: { fieldId: specFieldId, value: specValue }, select: { modelId: true } });
     where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { modelId: { in: models.map((m) => m.modelId) } }];
+  }
+  // دسته‌ی فرعی سایت (خودرو…) — کالای خود محصول و تنوع‌هایش (docs/features/extra-categories.md)
+  const siteCat = url.searchParams.get("siteCat");
+  if (siteCat) {
+    const prods = await prisma.product.findMany({
+      where: await inCategoriesWhere(await getCategorySubtreeIds(siteCat)),
+      select: { id: true, variants: { select: { accItemId: true } } },
+    });
+    const itemIds = prods.flatMap((p) => [p.id, ...p.variants.map((v) => v.accItemId).filter((x): x is string => !!x)]);
+    where.AND = [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), { id: { in: itemIds } }];
   }
   if (filter === "noproduct") {
     // نه محصول هم‌شناسه، نه تنوعی که به کالا وصل باشد (فاز ۵)
@@ -151,6 +175,7 @@ export async function GET(req: Request) {
       more: filter !== "low" && found.length === take,
       specFields: specFields.map((f) => ({ id: f.id, name: f.name })),
       specValues,
+      siteCats: await siteCategoryOptions(),
       can: { cost: withCost, manage: can(guard.access, "ACC_INVENTORY") },
     }),
   );

@@ -2,12 +2,16 @@ import { prisma } from "@/lib/prisma";
 
 import { CONDITIONS, type ConditionType } from "./product-condition";
 import { variantsEnabled } from "@/lib/variants";
+import { inCategoriesWhere } from "@/lib/extra-categories";
+import { getCategorySubtreeIds } from "@/lib/category-data";
 
 export { CONDITIONS, CONDITION_LABELS, type ConditionType } from "./product-condition";
 
 export const RESERVED_PARAMS = new Set([
   "q", "category", "brand", "sort", "page", "pageSize",
   "minPrice", "maxPrice", "attr", "condition",
+  // دسته‌ی دوم (چیپ‌های «دسته‌بندی دیگر») — docs/features/extra-categories.md
+  "in",
 ]);
 
 /**
@@ -41,7 +45,7 @@ export function analyzeListingParams(
     const val = Array.isArray(v) ? v[0] : v;
     if (!val) continue;
     // هر پارامتر ناشناخته یک ویژگی (attribute) است و فیلتر حساب می‌شود
-    if (k === "brand" || k === "category" || k === "q" || !RESERVED_PARAMS.has(k)) {
+    if (k === "brand" || k === "category" || k === "q" || k === "in" || !RESERVED_PARAMS.has(k)) {
       activeFilters[k] = val;
     }
   }
@@ -78,6 +82,8 @@ export type SortType = (typeof SORTS)[number];
 
 export interface CatalogQuery {
   categorySlug?: string;
+  /** محدود به دسته‌ی دیگر (اصلی یا فرعی) — `?in=spark-plug` در صفحه‌ی «پژو ۲۰۶» */
+  inSlug?: string;
   brandSlugs: string[];
   /** attributeSlug -> valueSlugs */
   attrFilters: Record<string, string[]>;
@@ -122,6 +128,7 @@ export function parseCatalogQuery(
 
   return {
     categorySlug: get("category"),
+    inSlug: get("in")?.trim() || undefined,
     brandSlugs: split(get("brand")),
     attrFilters,
     minPrice: get("minPrice"),
@@ -157,7 +164,16 @@ export async function buildCatalogWhere(
       select: { id: true, children: { select: { id: true } } },
     });
     if (!cat) return null;
-    where.categoryId = { in: [cat.id, ...cat.children.map(c => c.id)] };
+    const ids = [cat.id, ...cat.children.map(c => c.id)];
+    const scope = await inCategoriesWhere(ids);
+    if ("categoryId" in scope) where.categoryId = scope.categoryId;
+    else (where.AND = where.AND ?? []).push(scope);
+  }
+
+  if (cq.inSlug) {
+    const other = await prisma.category.findUnique({ where: { slug: cq.inSlug }, select: { id: true } });
+    if (!other) return null;
+    (where.AND = where.AND ?? []).push(await inCategoriesWhere(await getCategorySubtreeIds(other.id, { activeOnly: true })));
   }
 
   if (cq.conditions.length) {

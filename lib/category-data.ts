@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { serialize } from "@/lib/serialize";
 import { categorySubtreeIds } from "@/lib/category-tree";
+import { inCategoriesWhere, crossLinks } from "@/lib/extra-categories";
 
 /**
  * شناسه‌ی دسته و همه‌ی نوادگانش، برای فیلتر محصول با `categoryId: { in }`.
@@ -33,15 +34,17 @@ export async function getCategoryData(slug: string) {
   if (!category || !category.isActive) return null;
 
   const catIds = [category.id, ...category.children.map(c => c.id)];
+  // اصلی یا فرعی — بی‌دسته‌ی فرعی همان `categoryId: { in }` قبلی (docs/features/extra-categories.md)
+  const scope = await inCategoriesWhere(catIds);
 
-  const [brands, priceAgg, conditionRows, attrGroups, landings] = await Promise.all([
+  const [brands, priceAgg, conditionRows, attrGroups, landings, cross] = await Promise.all([
     prisma.brand.findMany({
-      where: { isActive: true, products: { some: { isActive: true, categoryId: { in: catIds } } } },
+      where: { isActive: true, products: { some: { isActive: true, ...scope } } },
       select: { id: true, title: true, slug: true, logoUrl: true },
       orderBy: { title: "asc" },
     }),
     prisma.product.aggregate({
-      where: { isActive: true, categoryId: { in: catIds } },
+      where: { isActive: true, ...scope },
       _min: { price: true }, _max: { price: true },
     }),
     // ⚠️ وضعیت‌هایی که **واقعاً در این دسته وجود دارند**. فروشگاهی که همه‌ی
@@ -49,7 +52,7 @@ export async function getCategoryData(slug: string) {
     // جواب دارد فقط شلوغی است.
     prisma.product.groupBy({
       by: ["condition"],
-      where: { isActive: true, categoryId: { in: catIds } },
+      where: { isActive: true, ...scope },
       _count: { _all: true },
     }),
     prisma.categoryAttributeGroup.findMany({
@@ -63,7 +66,7 @@ export async function getCategoryData(slug: string) {
               include: {
                 values: {
                   orderBy: { sortOrder: "asc" },
-                  where: { products: { some: { product: { isActive: true, categoryId: { in: catIds } } } } },
+                  where: { products: { some: { product: { isActive: true, ...scope } } } },
                 },
               },
             },
@@ -78,6 +81,7 @@ export async function getCategoryData(slug: string) {
       orderBy: [{ sortOrder: "asc" }, { h1: "asc" }],
       take: 12,
     }),
+    crossLinks(category.id, scope),
   ]);
 
   return serialize({
@@ -107,6 +111,8 @@ export async function getCategoryData(slug: string) {
       max: priceAgg._max.price ?? 100_000_000,
     },
     landings,
+    /** چیپ‌های دسته‌بندی دیگر (نوع قطعه در صفحه‌ی خودرو و برعکس) */
+    crossLinks: cross,
     attributeGroups: attrGroups.map(ag => ({
       id: ag.id,
       attributeGroup: {

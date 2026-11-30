@@ -100,10 +100,25 @@ model Category {
   attributeGroups CategoryAttributeGroup[]
   landingPages    LandingPage[]
   commissionRules StaffCommissionRule[]
+  /// محصولاتی که این دسته را «دسته‌ی فرعی» گرفته‌اند — docs/features/extra-categories.md
+  extraProducts   ProductExtraCategory[]
 
   @@index([parentId])
   @@index([isActive])
   @@index([sortOrder])
+}
+
+/// دسته‌ی فرعی محصول — یک محصول در چند دسته‌ی دیگر هم دیده می‌شود (مثلاً «خودرو» کنار «نوع قطعه»).
+/// دسته‌ی اصلی همچنان `Product.categoryId` است و نگاشت بازارگاه، پورسانت و مسیر صفحه از آن است.
+/// نبود هیچ ردیفی = رفتار قبلی بی هیچ تغییری (lib/extra-categories.ts)
+model ProductExtraCategory {
+  productId  String
+  categoryId String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([productId, categoryId])
+  @@index([categoryId])
 }
 
 model Brand {
@@ -193,6 +208,8 @@ model Product {
   bundle             ProductBundle?
   bundleItems        ProductBundleItem[]  @relation("BundleItems")
   inBundles          ProductBundleItem[]  @relation("BundleComponent")
+  /// دسته‌های فرعی (چندتایی) کنار دسته‌ی اصلی — docs/features/extra-categories.md
+  extraCategories    ProductExtraCategory[]
 
   @@index([categoryId])
   @@index([brandId])

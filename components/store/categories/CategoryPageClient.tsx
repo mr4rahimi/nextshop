@@ -37,6 +37,8 @@ interface Category {
   conditions?: { value: string; count: number }[];
   priceRange: { min: string; max: string };
   landings?: { slug: string; h1: string }[];
+  /** دسته‌بندی دیگر محصولات همین دسته (docs/features/extra-categories.md) */
+  crossLinks?: { id: string; title: string; slug: string; count: number }[];
   attributeGroups?: {
     id: string;
     attributeGroup: {
@@ -430,6 +432,7 @@ export default function CategoryPageClient({
   landingBody,
   lockedFilters,
   basePath,
+  inSlug,
 }: {
   category: Category;
   categorySlug: string;
@@ -440,6 +443,8 @@ export default function CategoryPageClient({
   landingBody?: string | null;
   lockedFilters?: Record<string, string>;
   basePath?: string;
+  /** محدود به دسته‌ی دیگر — `?in=` (چیپ‌های دسته‌بندی دیگر) */
+  inSlug?: string | null;
 }) {
   const searchParams = useSearchParams();
   const gridCls = useProductGridClass();
@@ -551,6 +556,8 @@ export default function CategoryPageClient({
 
       const locked = lockedFilters ?? {};
 
+      if (inSlug) p.set("in", inSlug);
+
       if (selectedBrands.length && (opts.forApi || !locked.brand)) {
         p.set("brand", selectedBrands.join(","));
       }
@@ -574,7 +581,7 @@ export default function CategoryPageClient({
 
       return p;
     },
-[categorySlug, sort, selectedBrands, selectedAttributes, selectedConditions, appliedMin, appliedMax, absMin, absMax, attrMaps, lockedFilters]
+[categorySlug, inSlug, sort, selectedBrands, selectedAttributes, selectedConditions, appliedMin, appliedMax, absMin, absMax, attrMaps, lockedFilters]
   );
 
   // ── آدرس واقعی هر صفحه — برای <a href> صفحه‌بندی (قابل کراول) ──
@@ -852,6 +859,31 @@ export default function CategoryPageClient({
                   {child.title}
                 </Link>
               ))}
+            </div>
+          )}
+
+          {/* دسته‌بندی دیگر — «شمع، وایر…» در صفحه‌ی خودرو و برعکس (docs/features/extra-categories.md) */}
+          {(category.crossLinks?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap gap-2 mb-10 -mt-4">
+              {category.crossLinks!.map((c) => {
+                const active = inSlug === c.slug;
+                return (
+                  <Link
+                    key={c.id}
+                    href={active ? `/categories/${categorySlug}` : `/categories/${categorySlug}?in=${encodeURIComponent(c.slug)}`}
+                    scroll={false}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all ${
+                      active
+                        ? "bg-primary-600 text-white border-primary-600"
+                        : "bg-white/50 dark:bg-white/5 border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:border-primary-500 hover:text-primary-600"
+                    }`}
+                  >
+                    {c.title}
+                    <span className={`mr-1.5 ${active ? "text-white/70" : "text-gray-400"}`}>{c.count.toLocaleString("fa-IR")}</span>
+                    {active && <span className="mr-1.5">✕</span>}
+                  </Link>
+                );
+              })}
             </div>
           )}
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { serialize } from "@/lib/serialize";
+import { inCategoriesWhere } from "@/lib/extra-categories";
 import { getCategorySubtreeIds } from "@/lib/category-data";
 
 export const runtime = "nodejs";
@@ -14,7 +15,7 @@ export async function GET(req: Request) {
   if (!categoryId) return NextResponse.json([]);
 
   const products = await prisma.product.findMany({
-    where: { isActive: true, categoryId: { in: await getCategorySubtreeIds(categoryId, { activeOnly: true }) } },
+    where: { isActive: true, ...(await inCategoriesWhere(await getCategorySubtreeIds(categoryId, { activeOnly: true }))) },
     orderBy: { createdAt: "desc" },
     take: limit,
     include: {

@@ -25,6 +25,7 @@ export default function EditProductPage() {
           title:              product.title             ?? "",
           slug:               product.slug              ?? "",
           categoryId:         product.categoryId        ?? "",
+          extraCategoryIds:   (product.extraCategories ?? []).map((x: { categoryId: string }) => x.categoryId),
           brandId:            product.brandId           ?? "",
           shortDescription:   product.shortDescription  ?? "",
           expertTitle:        product.expertTitle        ?? "",

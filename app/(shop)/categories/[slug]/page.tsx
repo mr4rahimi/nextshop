@@ -29,7 +29,7 @@ function analyzeFilters(sp: SP) {
     if (k.startsWith("utm_")) continue;
     const val = Array.isArray(v) ? v[0] : v;
     if (!val) continue;
-    if (k === "brand" || !RESERVED_PARAMS.has(k)) activeFilters[k] = val;
+    if (k === "brand" || k === "in" || !RESERVED_PARAMS.has(k)) activeFilters[k] = val;
   }
 
   const pageNum = parseInt(one("page") ?? "1");
@@ -99,7 +99,11 @@ export default async function CategoryPage({ params, searchParams }: Props) {
   cq.categorySlug = slug;
   const initialData = serialize(await fetchCatalog(cq));
 
-  const h1 = category.title;
+  // دسته‌ی دوم (`?in=`) — «شمع پژو 206» (docs/features/extra-categories.md)
+  const inRaw = Array.isArray(sp.in) ? sp.in[0] : sp.in;
+  const inCat = inRaw ? (category.crossLinks ?? []).find((c: { slug: string }) => c.slug === inRaw) : undefined;
+  const inSlug = inRaw?.trim() || null;
+  const h1 = inCat ? `${inCat.title} ${category.title}` : category.title;
 
   /**
    * سوالات متداول فقط روی نسخه‌ی بدون فیلتر و صفحه‌ی اول منتشر می‌شود.
@@ -147,9 +151,11 @@ export default async function CategoryPage({ params, searchParams }: Props) {
       <Suspense fallback={null}>
         <CategoryPageClient
           category={category}
+          key={inSlug ?? ""}
           categorySlug={slug}
           initialData={initialData}
-          landingH1={null}
+          inSlug={inSlug}
+          landingH1={inCat ? h1 : null}
           landingIntro={null}
         />
       </Suspense>

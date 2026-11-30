@@ -51,6 +51,8 @@ interface Data {
   can: { cost: boolean; manage: boolean };
   specFields: { id: string; name: string }[];
   specValues: { value: string; label: string; n: number }[];
+  /** دسته‌های فرعی سایت (خودرو…) — docs/features/extra-categories.md */
+  siteCats?: { id: string; label: string; n: number }[];
 }
 
 type Filter = "instock" | "all" | "low" | "negative" | "noproduct" | "inactive";
@@ -69,6 +71,7 @@ export default function InventoryClient() {
   // ستون و فیلتر مشخصه‌ی مدل (docs/plans/item-specs.md بخش ۹)
   const [spec, setSpec] = useState("");
   const [specValue, setSpecValue] = useState("");
+  const [siteCat, setSiteCat] = useState("");
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   // تاریخ تعریف (webhesab-parity.md بخش ۱۲) — `?from=` از جای دیگر هم می‌آید
@@ -79,13 +82,14 @@ export default function InventoryClient() {
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [status, setStatus] = useState<string[] | null | undefined>(undefined);
 
-  useEffect(() => setTake(PAGE), [q, filter, wh, groupId, from, to, spec, specValue]);
+  useEffect(() => setTake(PAGE), [q, filter, wh, groupId, siteCat, from, to, spec, specValue]);
 
   const load = useCallback(() => {
     const p = new URLSearchParams({ filter, take: String(take) });
     if (q.trim()) p.set("q", q.trim());
     if (wh) p.set("warehouseId", wh);
     if (groupId) p.set("groupId", groupId);
+    if (siteCat) p.set("siteCat", siteCat);
     if (spec) p.set("spec", spec);
     if (spec && specValue) p.set("specValue", specValue);
     if (dates && from) p.set("from", from);
@@ -96,7 +100,7 @@ export default function InventoryClient() {
         setError(null);
       })
       .catch((e) => setError(e.message));
-  }, [q, filter, wh, groupId, dates, from, to, take, spec, specValue]);
+  }, [q, filter, wh, groupId, siteCat, dates, from, to, take, spec, specValue]);
   useEffect(() => {
     const h = setTimeout(load, q ? 250 : 0);
     return () => clearTimeout(h);
@@ -175,6 +179,16 @@ export default function InventoryClient() {
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.path}
+              </option>
+            ))}
+          </select>
+        )}
+        {!!data?.siteCats?.length && (
+          <select value={siteCat} onChange={(e) => setSiteCat(e.target.value)} className={`${inputCls} !w-auto !py-1.5 text-xs`} aria-label="دسته‌ی فرعی سایت">
+            <option value="">همه‌ی دسته‌های فرعی</option>
+            {data.siteCats.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label} ({faNum(c.n)})
               </option>
             ))}
           </select>

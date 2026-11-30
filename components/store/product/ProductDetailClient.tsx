@@ -70,6 +70,8 @@ interface Product {
   faq: FaqItem[];
   brand: { id: string; title: string; slug: string; logoUrl: string | null } | null;
   category: { id: string; title: string; slug: string } | null;
+  /** دسته‌های فرعی گروه‌شده با ریشه — «خودرو: پژو ۲۰۶، تیبا» */
+  extraGroups?: { title: string; items: { title: string; slug: string }[] }[];
   images: ProductImage[];
   specs: Spec[];
   reviews: Review[];
@@ -405,6 +407,17 @@ export default function ProductDetailClient({ product: base, variants, sizeChart
                     دسته: {product.category?.title || "—"}
                   </span>
                 </div>
+                {(product.extraGroups ?? []).map((g, gi) => (
+                  <div key={gi} className="flex items-center gap-1.5 flex-wrap text-xs">
+                    <span className="font-bold text-gray-500 dark:text-gray-400">{g.title || "همچنین در"}:</span>
+                    {g.items.map((c) => (
+                      <Link key={c.slug} href={`/categories/${c.slug}`}
+                        className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-white/5 text-gray-700 dark:text-gray-300 font-bold hover:text-primary-600 transition-colors">
+                        {c.title}
+                      </Link>
+                    ))}
+                  </div>
+                ))}
                 <h1 className="text-2xl font-black text-gray-900 dark:text-white leading-relaxed">
                   {product.title}
                 </h1>

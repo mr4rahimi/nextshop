@@ -8,6 +8,7 @@ import { logActivityAsync, diffFields, summarizeChanges } from "@/lib/activity";
 import { resolveSlugInput } from "@/lib/slug";
 import { redirectSlugChange } from "@/lib/slugRedirect";
 import { managedRows } from "@/lib/item-specs-store";
+import { cleanExtraIds, saveExtraCategories } from "@/lib/extra-categories";
 
 // ─── GET /api/admin/products/[id] ────────────────────────────────────────────
 export async function GET(
@@ -23,6 +24,7 @@ export async function GET(
       specs: { include: { specItem: true } },
       category: true,
       brand: true,
+      extraCategories: { select: { categoryId: true } },
     },
   });
 
@@ -172,6 +174,8 @@ export async function PUT(
         },
       });
       // آدرس قدیم ایندکس شده — بدون ۳۰۱ با هر تغییر اسلاگ یک ۴۰۴ تازه می‌ساختیم
+      // دسته‌های فرعی — فقط وقتی کلید آمده باشد (docs/features/extra-categories.md)
+      if (has("extraCategoryIds")) await saveExtraCategories(tx, id, cleanExtraIds(body.extraCategoryIds, saved.categoryId));
       await redirectSlugChange(tx, "product", before?.slug, saved.slug);
       // محصول دارای تنوع: موجودی = جمع تنوع‌ها، نه عدد فرم (بی‌تنوع دست نمی‌خورد)
       await recomputeProductStock(tx, [id]);

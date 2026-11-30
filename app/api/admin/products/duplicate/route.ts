@@ -12,6 +12,7 @@ export async function POST(req: Request) {
     include: {
       images: { orderBy: { sortOrder: "asc" } },
       specs:  true,
+      extraCategories: { select: { categoryId: true } },
     },
   });
 
@@ -72,6 +73,10 @@ export async function POST(req: Request) {
           specItemId: s.specItemId,
           value: s.value,
         })),
+      },
+      // دسته‌های فرعی (docs/features/extra-categories.md)
+      extraCategories: {
+        create: original.extraCategories.map(x => ({ categoryId: x.categoryId })),
       },
     },
   });

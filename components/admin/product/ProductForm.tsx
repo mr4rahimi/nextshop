@@ -12,6 +12,7 @@ import BundleSection from "./BundleSection";
 import SizeChartSection from "./SizeChartSection";
 import { isExternalDownload, sanitizeDownloadUrl } from "@/lib/download-link";
 import { categoryOptions } from "@/lib/category-tree";
+import HelpButton from "@/components/admin/worklist/HelpButton";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface Category { id: string; title: string; parentId?: string | null }
@@ -31,6 +32,8 @@ interface RelatedSettings {
 
 export interface FormState {
   title: string; slug: string; categoryId: string; brandId: string;
+  /** دسته‌های فرعی (چندتایی) — docs/features/extra-categories.md */
+  extraCategoryIds: string[];
   shortDescription: string;
   expertTitle: string; expertDescription: string; expertImage: string;
   summaryTitle: string; summaryDescription: string; summaryImage: string; summaryFeatures: string[];
@@ -52,7 +55,7 @@ export interface FormState {
 }
 
 export const EMPTY_FORM: FormState = {
-  title: "", slug: "", categoryId: "", brandId: "",
+  title: "", slug: "", categoryId: "", brandId: "", extraCategoryIds: [],
   shortDescription: "",
   expertTitle: "", expertDescription: "", expertImage: "",
   summaryTitle: "", summaryDescription: "", summaryImage: "", summaryFeatures: [],
@@ -69,6 +72,55 @@ export const EMPTY_FORM: FormState = {
   relatedSettings: { categoryEnabled: true, categorySort: "newest", brandEnabled: true, brandSort: "newest" },
 };
 
+
+// ── دسته‌های فرعی ────────────────────────────────────────────────────────────
+/**
+ * محصول علاوه بر دسته‌ی اصلی در این دسته‌ها هم دیده می‌شود — مثلاً قطعه‌ای با
+ * دسته‌ی اصلی «شمع» در صفحه‌ی «پژو ۲۰۶» و «تیبا» (docs/features/extra-categories.md).
+ */
+function ExtraCategoriesField({ categories, primaryId, value, onChange }: {
+  categories: Category[]; primaryId: string; value: string[]; onChange: (ids: string[]) => void;
+}) {
+  const [q, setQ] = useState("");
+  const options = categoryOptions(categories);
+  const label = new Map(options.map((c) => [c.id, c.label]));
+  const term = q.trim();
+  const matches = term
+    ? options.filter((c) => c.id !== primaryId && !value.includes(c.id) && c.label.includes(term)).slice(0, 12)
+    : [];
+  return (
+    <Field label="دسته‌های فرعی (اختیاری)">
+      <div className="space-y-2">
+        <div className="flex justify-end -mt-1"><HelpButton topic="extraCategories" /></div>
+        {value.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {value.map((id) => (
+              <span key={id} className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 px-2.5 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
+                {label.get(id) ?? "دسته‌ی حذف‌شده"}
+                <button type="button" aria-label="برداشتن" onClick={() => onChange(value.filter((x) => x !== id))} className="text-blue-400 hover:text-red-500">✕</button>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="relative">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجوی دسته برای افزودن… (مثلاً ۲۰۶)"
+            className="w-full px-3 py-2.5 text-sm border border-gray-200 dark:border-white/10 rounded-xl bg-white dark:bg-white/5 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          {matches.length > 0 && (
+            <div className="absolute z-20 mt-1 w-full rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-gray-900 shadow-lg max-h-64 overflow-auto">
+              {matches.map((c) => (
+                <button key={c.id} type="button" onClick={() => { onChange([...value, c.id]); setQ(""); }}
+                  className="block w-full text-right px-3 py-2 text-sm hover:bg-blue-50 dark:hover:bg-white/5">
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <p className="text-[11px] text-gray-400">محصول در صفحه‌ی این دسته‌ها هم نمایش داده می‌شود. نگاشت بازارگاه و مسیر صفحه از دسته‌ی اصلی است.</p>
+      </div>
+    </Field>
+  );
+}
 
 // ── Section ───────────────────────────────────────────────────────────────────
 function Section({ title, icon, children, defaultOpen = true }: {
@@ -669,6 +721,12 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
               </select>
             </Field>
           </div>
+          <ExtraCategoriesField
+            categories={categories}
+            primaryId={form.categoryId}
+            value={form.extraCategoryIds ?? []}
+            onChange={(ids) => set("extraCategoryIds", ids)}
+          />
           <Field label="توضیح کوتاه">
             <textarea rows={3} value={form.shortDescription} className={ta}
               onChange={e => set("shortDescription", e.target.value)}
