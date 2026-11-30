@@ -76,6 +76,8 @@ export interface InvoiceLineInput {
   poLineId?: string | null;
   /** کالای سریال‌دار — حداکثر به تعداد ردیف (webhesab-parity.md بخش ۱۴) */
   serials?: string[] | null;
+  /** ردیف جزء یک ست — نام ست برای گروه‌بندی (docs/plans/bundles.md) */
+  bundleTitle?: string | null;
 }
 
 export interface PartySnapshot {
@@ -280,6 +282,7 @@ export async function saveInvoice(tx: Tx, id: string | null, input: InvoiceInput
         taxCode: rl.taxCode,
         poLineId: null,
         serials: serialsOf(l, rl.productId, at, l.qty),
+        bundleTitle: rl.bundleTitle,
       });
       continue;
     }
@@ -336,6 +339,7 @@ export async function saveInvoice(tx: Tx, id: string | null, input: InvoiceInput
       taxCode: l.taxCode ?? null,
       poLineId: l.poLineId ?? null,
       serials: serialsOf(l, productId, at, l.qty),
+      bundleTitle: l.bundleTitle ?? null,
     });
   }
 
@@ -460,6 +464,7 @@ export async function saveInvoice(tx: Tx, id: string | null, input: InvoiceInput
       taxCode: l.taxCode,
       poLineId: l.poLineId,
       serials: l.serials,
+      bundleTitle: l.bundleTitle,
     })),
   });
 

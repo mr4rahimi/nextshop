@@ -5,6 +5,7 @@ import { decryptCredentials } from "./crypto";
 import { writeLog } from "./log";
 import type { HesabanAdapter } from "@/lib/integration/adapters/accounting/hesaban.adapter";
 import { isHesabanInvoicingAllowed } from "@/lib/accounting/settings";
+import { bundleIds, expandBundle, partsOf } from "@/lib/bundles";
 
 const ACCOUNTING_CODE = "hesaban";
 const PLATFORM_SUFFIX: Record<string, string> = { shop: "سایت", basalam: "باسلام", tapsi_shop: "تپسی‌شاپ", snappshop: "اسنپ‌شاپ", digikala: "دیجی‌کالا" };
@@ -48,7 +49,7 @@ export async function queueShopOrderForInvoicing(orderId: string): Promise<void>
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     include: {
-      items:   { select: { id: true, productId: true, qty: true, unitPrice: true, unitSalePrice: true, titleSnapshot: true } },
+      items:   { select: { id: true, productId: true, variantId: true, qty: true, unitPrice: true, unitSalePrice: true, titleSnapshot: true, bundleSnapshot: true } },
       user:    { select: { firstName: true, lastName: true, phone: true } },
       address: { select: { receiver: true, phone: true } },
     },
@@ -61,22 +62,44 @@ export async function queueShopOrderForInvoicing(orderId: string): Promise<void>
     null;
   const customerPhone = order.address?.phone ?? order.user.phone ?? null;
 
+  // ردیف ست ← یک ردیف برای هر جزء تا حسابان کالای واقعی را بگیرد (docs/plans/bundles.md)
+  const bundles = await bundleIds(prisma, order.items.filter((i) => !i.variantId).map((i) => i.productId));
+  type Row = { key: string; productId: string; qty: number; title: string; price: number | null };
+  const rows: Row[] = [];
   for (const item of order.items) {
+    const sale = Number(item.unitSalePrice ?? 0);
+    const base = Number(item.unitPrice ?? 0);
+    const unit = sale > 0 ? sale : base;
+    if (bundles.has(item.productId) && !item.variantId) {
+      const paid = BigInt(Math.round(Number.isFinite(unit) ? unit : 0)) * BigInt(item.qty);
+      for (const l of expandBundle(await partsOf(prisma, item.productId, item.bundleSnapshot), item.qty, paid)) {
+        rows.push({
+          key: `${item.id}:${l.part.productId}${l.part.variantId ? `:${l.part.variantId}` : ""}`,
+          productId: l.part.productId,
+          qty: l.qty,
+          title: `${l.part.title} (${item.titleSnapshot})`,
+          price: l.qty ? Number(l.net) / l.qty : null,
+        });
+      }
+      continue;
+    }
+    rows.push({ key: item.id, productId: item.productId, qty: item.qty, title: item.titleSnapshot, price: unit });
+  }
+
+  for (const item of rows) {
     const link = await prisma.integMappingLink.findUnique({
       where: { platformCode_externalId: { platformCode: "shop", externalId: item.productId } },
     });
     // قیمت صفر یعنی قیمت معتبر ثبت نشده — unitSalePrice صفر نباید جای قیمت اصلی را بگیرد
-    const sale  = Number(item.unitSalePrice ?? 0);
-    const base  = Number(item.unitPrice ?? 0);
-    const priceToman = sale > 0 ? sale : base;
+    const priceToman = item.price ?? 0;
     await prisma.integOrder.create({
       data: {
         mappingId:           link?.mappingId ?? null,
         platformCode:        "shop",
-        platformOrderId:     `${order.id}:${item.id}`,
+        platformOrderId:     `${order.id}:${item.key}`,
         platformOrderNo:     order.orderNumber ?? order.id,
-        platformOrderItemId: item.id,
-        productTitle:        item.titleSnapshot,
+        platformOrderItemId: item.key,
+        productTitle:        item.title,
         qty:                 item.qty,
         unitPrice:           Number.isFinite(priceToman) && priceToman > 0 ? priceToman : null,
         customerName,

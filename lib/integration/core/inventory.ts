@@ -6,6 +6,7 @@ import { recordPushedStock } from "./snapshot";
 import { isHesabanInvoicingAllowed } from "@/lib/accounting/settings";
 import { productHasVariants } from "./variant-links";
 import { deductVariantStock, recomputeProductStock } from "@/lib/variants";
+import { adjustComponentStock, bundleParts, bundlesContaining, componentMoves } from "@/lib/bundles";
 
 /**
  * قلم سفارش بازارگاه روی یک تنوع مشخص — موجودی همان تنوع در سایت کم یا زیاد
@@ -73,6 +74,8 @@ async function pushMappingStock(
       // محصول تنوع‌دار: Product.stock جمع تنوع‌هاست و فقط lib/variants می‌نویسد؛
       // عدد کلی نگاشت روی آن نوشته نمی‌شود (کسر تنوع جدا انجام می‌شود)
       if (await productHasVariants(link.externalId)) continue;
+      // ست: موجودی را تریگر از اجزا می‌سازد (docs/plans/bundles.md)
+      if ((await prisma.product.findUnique({ where: { id: link.externalId }, select: { isBundle: true } }))?.isBundle) continue;
       await prisma.product.update({
         where: { id: link.externalId },
         data:  { stock: Math.max(0, Math.floor(stock)) },
@@ -294,6 +297,11 @@ export async function restoreMappingStockForCancel(
 
   if (!link?.isActive || !link.mapping.isActive || !link.mapping.syncStockEnabled) return;
 
+  if (sourcePlatformCode !== "shop") {
+    const bid = await shopBundleOf(link.mappingId);
+    if (bid) return bundleOrderStock(sourcePlatformCode, externalId, bid, qty, "restore");
+  }
+
   // لغو سفارش سایت: موجودی سایت را مسیر لغو خودش برمی‌گرداند؛ اینجا فقط هم‌تراز می‌شود
   const base = await baseStock(link.mappingId, link.mapping.stock);
   const newStock = sourcePlatformCode === "shop" && base.tracked ? base.stock : base.stock + qty;
@@ -344,6 +352,11 @@ export async function decrementMappingStockForOrder(
     return;
   }
 
+  if (sourcePlatformCode !== "shop") {
+    const bid = await shopBundleOf(link.mappingId);
+    if (bid) return bundleOrderStock(sourcePlatformCode, externalId, bid, qty, "decrement");
+  }
+
   // سفارش سایت: موجودی محصول همین حالا کم شده (deductStockForOrderItems) — همان عدد مرجع است.
   // سفارش بازارگاه: از موجودی واقعی سایت کم می‌شود، نه از عدد کهنه‌ی نگاشت.
   const base = await baseStock(link.mappingId, link.mapping.stock);
@@ -367,6 +380,81 @@ export async function decrementMappingStockForOrder(
   await pushMappingStock(link.mappingId, newStock, sourcePlatformCode);
 }
 
+// ── ست (docs/plans/bundles.md) ─────────────────────────────────────
+
+/** محصول سایتِ این نگاشت اگر ست است */
+async function shopBundleOf(mappingId: string): Promise<string | null> {
+  const shop = await prisma.integMappingLink.findFirst({
+    where: { mappingId, platformCode: "shop", isActive: true },
+    select: { externalId: true },
+  });
+  if (!shop) return null;
+  const p = await prisma.product.findUnique({ where: { id: shop.externalId }, select: { isBundle: true } });
+  return p?.isBundle ? shop.externalId : null;
+}
+
+/**
+ * سفارش یا لغو بازارگاهی یک ست: موجودی سایت اجزا کم/زیاد، نگاشت هر جزء ساده ارسال، و
+ * عدد تازه‌ی ست (تریگر) به نگاشت ست و ست‌های هم‌جزء. تنوع‌ها را دور تنوع بازارگاه می‌فرستد.
+ */
+async function bundleOrderStock(
+  sourcePlatformCode: string,
+  externalId: string,
+  bundleId: string,
+  qty: number,
+  direction: "decrement" | "restore",
+): Promise<void> {
+  const parts = (await bundleParts(prisma, [bundleId])).get(bundleId) ?? [];
+  const moves = componentMoves(parts, qty);
+  await adjustComponentStock(prisma, moves, direction);
+  for (const m of moves.filter((x) => !x.variantId)) {
+    if (direction === "decrement") await decrementMappingStockForOrder("shop", m.productId, m.qty).catch(() => {});
+    else await restoreMappingStockForCancel("shop", m.productId, m.qty).catch(() => {});
+  }
+  await pushBundleMappings(moves.map((m) => m.productId), [bundleId], { bundleId, platformCode: sourcePlatformCode });
+
+  await writeLog({
+    platformCode:  sourcePlatformCode,
+    operationType: "FETCH_ORDERS",
+    direction:     "INBOUND",
+    entityType:    "STOCK",
+    entityId:      externalId,
+    status:        "SUCCESS",
+    responseData:  {
+      action: direction === "decrement" ? "کسر موجودی اجزای ست (سفارش)" : "برگشت موجودی اجزای ست (لغو سفارش)",
+      qty,
+      parts: parts.map((p) => `${p.title} × ${p.qty * qty}`),
+    },
+  }).catch(() => {});
+}
+
+/**
+ * موجودی تازه‌ی ست‌ها (ساخته‌ی تریگر) ← عدد نگاشت و همه‌ی بازارگاه‌ها.
+ * ست‌های شامل `componentIds` و `extraBundleIds`؛ `exclude` = بازارگاهی که خودش موجودی ست را کم کرده.
+ */
+export async function pushBundleMappings(
+  componentIds: string[],
+  extraBundleIds: string[] = [],
+  exclude?: { bundleId: string; platformCode: string },
+): Promise<void> {
+  const ids = [...new Set([...(await bundlesContaining(prisma, componentIds)), ...extraBundleIds])];
+  if (!ids.length) return;
+  const links = await prisma.integMappingLink.findMany({
+    where:   { platformCode: "shop", isActive: true, externalId: { in: ids } },
+    include: { mapping: { select: { id: true, isActive: true, syncStockEnabled: true } } },
+  });
+  if (!links.length) return;
+  const stock = new Map(
+    (await prisma.product.findMany({ where: { id: { in: links.map((l) => l.externalId) }, isBundle: true }, select: { id: true, stock: true } })).map((p) => [p.id, p.stock]),
+  );
+  for (const l of links) {
+    const value = stock.get(l.externalId);
+    if (value === undefined || !l.mapping.isActive || !l.mapping.syncStockEnabled) continue;
+    await prisma.integMapping.update({ where: { id: l.mapping.id }, data: { stock: value } }).catch(() => {});
+    await pushMappingStock(l.mapping.id, value, exclude?.bundleId === l.externalId ? exclude.platformCode : "shop").catch(() => {});
+  }
+}
+
 /**
  * موجودی دستی یک نگاشت — فقط برای کسب‌وکار بی‌حسابداری (منبع `site`).
  * موجودی محصول سایت (بی‌تنوع) و نگاشت هر دو همین عدد می‌شوند و به همه‌ی
@@ -380,6 +468,9 @@ export async function setManualMappingStock(mappingId: string, stock: number): P
   });
   if (shop && (await productHasVariants(shop.externalId))) {
     throw new Error("این محصول تنوع دارد؛ موجودی هر تنوع را در صفحه‌ی محصول وارد کنید");
+  }
+  if (shop && (await prisma.product.findUnique({ where: { id: shop.externalId }, select: { isBundle: true } }))?.isBundle) {
+    throw new Error("این محصول ست است؛ موجودی‌اش از اجزا حساب می‌شود — موجودی اجزا را تغییر دهید");
   }
   await prisma.integMapping.update({ where: { id: mappingId }, data: { stock: value, lastStockSyncAt: new Date() } });
   // ارسال به سایت (پایین در pushMappingStock) و همه‌ی بازارگاه‌ها

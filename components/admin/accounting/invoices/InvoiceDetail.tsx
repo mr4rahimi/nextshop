@@ -40,6 +40,8 @@ interface Line {
   returnedQty: number;
   /** شماره سریال‌ها (webhesab-parity.md بخش ۱۴) */
   serials: string[];
+  /** ردیف جزء ست (docs/plans/bundles.md) */
+  bundleTitle?: string | null;
   cost?: string;
 }
 
@@ -392,6 +394,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
               )}
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold">{l.title}</p>
+                {l.bundleTitle && <p className="text-[10px] font-bold text-blue-600 dark:text-blue-400">جزء ست «{l.bundleTitle}»</p>}
                 <p className="text-[11px] text-gray-400">
                   {l.packSize ? `${faNum(packQty(l))} ${l.unit ?? "بسته"} (${faNum(l.qty)} عدد)` : faNum(l.qty)} × {formatAmount(l.unitPrice)}
                   {BigInt(l.discount) + BigInt(l.invoiceDiscountShare) > 0n && ` − تخفیف ${formatAmount(BigInt(l.discount) + BigInt(l.invoiceDiscountShare))}`}
@@ -435,6 +438,7 @@ export default function InvoiceDetail({ id }: { id: string }) {
                 <td className="px-4 py-2 text-xs text-gray-400">{faNum(l.seq)}</td>
                 <td className="px-3 py-2">
                   <span className="font-bold">{l.title}</span>
+                  {l.bundleTitle && <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 mr-2">جزء ست «{l.bundleTitle}»</span>}
                   {l.sku && <span className="text-[10px] text-gray-400 mr-2">کد {faNum(l.sku)}</span>}
                   {l.account && <span className="block text-[10px] text-blue-600">{l.account.name}</span>}
                   {l.returnedQty > 0 && <span className="block text-[10px] text-amber-600 font-bold">{faNum(l.returnedQty)} عدد برگشت خورده</span>}

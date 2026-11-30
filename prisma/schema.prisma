@@ -188,6 +188,11 @@ model Product {
   variants           ProductVariant[]
   variantAxes        ProductVariantAxis[]
   sizeChart          ProductSizeChart?
+  /// محصول ترکیبی (ست) — docs/plans/bundles.md. موجودی و قیمتش را فقط تریگر `shop_bundle_*` می‌نویسد
+  isBundle           Boolean              @default(false)
+  bundle             ProductBundle?
+  bundleItems        ProductBundleItem[]  @relation("BundleItems")
+  inBundles          ProductBundleItem[]  @relation("BundleComponent")
 
   @@index([categoryId])
   @@index([brandId])
@@ -220,9 +225,52 @@ model ProductVariant {
   updatedAt DateTime               @updatedAt
   product   Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
   options   ProductVariantOption[]
+  inBundles ProductBundleItem[]
 
   @@unique([productId, optionKey])
   @@index([productId])
+}
+
+/// تنظیمات قیمت و موجودی یک ست — docs/plans/bundles.md
+model ProductBundle {
+  productId      String          @id
+  priceMode      BundlePriceMode @default(PERCENT)
+  /// درصد تخفیف × ۱۰۰ (۱۰٪ = ۱۰۰۰)
+  discountBp     Int             @default(0)
+  discountAmount BigInt          @default(0)
+  fixedPrice     BigInt?
+  /// گرد کردن رو به پایین قیمت درصدی (تومان)
+  roundTo        Int             @default(1000)
+  /// حداکثر موجودی نمایشی ست؛ خالی = بی‌سقف
+  stockCap       Int?
+  /// حاشیه‌ی اطمینان — از موجودی هر جزء کم می‌شود
+  reserve        Int             @default(0)
+  updatedAt      DateTime        @updatedAt
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+}
+
+enum BundlePriceMode {
+  PERCENT
+  AMOUNT
+  FIXED
+}
+
+/// جزء ست: محصول ساده یا یک تنوع مشخص — docs/plans/bundles.md
+model ProductBundleItem {
+  id        String          @id @default(cuid())
+  bundleId  String
+  productId String
+  variantId String?
+  qty       Int             @default(1)
+  sortOrder Int             @default(0)
+  bundle    Product         @relation("BundleItems", fields: [bundleId], references: [id], onDelete: Cascade)
+  product   Product         @relation("BundleComponent", fields: [productId], references: [id], onDelete: Restrict)
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@unique([bundleId, productId, variantId])
+  @@index([bundleId])
+  @@index([productId])
+  @@index([variantId])
 }
 
 /// محورهای تنوع یک محصول به ترتیب نمایش — از ویژگی‌های فروشگاه
@@ -480,6 +528,8 @@ model OrderItem {
   variantId            String?
   /// «آبی / L»
   variantTitleSnapshot String?
+  /// ردیف ست: ترکیب لحظه‌ی فروش `[{productId, variantId, itemId, title, qty, unitPrice}]` — docs/plans/bundles.md
+  bundleSnapshot       Json?
   order                Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product              Product        @relation(fields: [productId], references: [id])
   cost                 OrderItemCost?
@@ -1691,6 +1741,8 @@ model IntegOrder {
   platformVariantId   String?
   /// تنوع سایتِ همان قلم، از روی نقشه‌ی تنوع‌های لینک نگاشت — فاکتور روی کالای همین تنوع می‌خورد
   shopVariantId       String?
+  /// نگاشت به ست: ترکیب لحظه‌ی دریافت (docs/plans/bundles.md)
+  bundleSnapshot      Json?
   productTitle        String
   qty                 Int
   unitPrice           Float?
@@ -5939,6 +5991,8 @@ model AccInvoiceLine {
   taxCode              String?
   /// شماره سریال‌های همین ردیف (کالای سریال‌دار) — با صدور به `AccSerialMove` می‌رود
   serials              String[] @default([])
+  /// ردیف جزء یک ست — نام ست برای گروه‌بندی چاپ (docs/plans/bundles.md)
+  bundleTitle          String?
 
   invoice AccInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 

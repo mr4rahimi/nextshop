@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getAuthUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -11,6 +12,7 @@ import { emitPaymentsReceived } from "@/lib/accounting/events";
 import { ATTRIBUTION_COOKIE, decodeTouch, orderFieldsFromTouch } from "@/lib/analytics/attribution";
 import { markCartRecovered } from "@/lib/tools/cart-recovery";
 import { checkVariant, effectivePrice, resolveVariants } from "@/lib/variants";
+import { bundleParts } from "@/lib/bundles";
 
 export const runtime = "nodejs";
 
@@ -50,11 +52,19 @@ export async function POST(req: Request) {
   const productIds = [...new Set<string>(items.map((i: any) => i.productId))];
   const products = await prisma.product.findMany({
     where: { id: { in: productIds }, isActive: true },
-    select: { id: true, title: true, price: true, salePrice: true },
+    select: { id: true, title: true, price: true, salePrice: true, isBundle: true, stock: true, trackStock: true },
   });
 
   if (products.length !== productIds.length)
     return NextResponse.json({ error: "یک یا چند محصول در دسترس نیست" }, { status: 400 });
+
+  // ست: موجودی‌اش از اجزا ساخته می‌شود و صفر یعنی یکی از اجزا تمام شده (docs/plans/bundles.md)
+  for (const p of products.filter((x) => x.isBundle && x.trackStock)) {
+    const want = (items as { productId: string; qty: number }[]).filter((i) => i.productId === p.id).reduce((t, i) => t + Number(i.qty || 0), 0);
+    if (want > p.stock)
+      return NextResponse.json({ error: p.stock > 0 ? `از «${p.title}» فقط ${p.stock} عدد موجود است` : `«${p.title}» ناموجود شده — سبد را دوباره ببینید` }, { status: 400 });
+  }
+  const parts = await bundleParts(prisma, products.filter((x) => x.isBundle).map((x) => x.id));
 
   const variants = await resolveVariants(prisma, items.map((i: any) => ({ productId: i.productId, variantId: i.variantId || null })));
   for (const i of items as { productId: string; variantId?: string | null }[]) {
@@ -76,6 +86,7 @@ export async function POST(req: Request) {
       unitSalePrice,
       titleSnapshot: v ? `${p.title} — ${v.title}` : p.title,
       ...(v ? { variantId: v.id, variantTitleSnapshot: v.title, skuSnapshot: v.sku } : {}),
+      ...(!v && parts.has(p.id) ? { bundleSnapshot: parts.get(p.id) as unknown as Prisma.InputJsonValue } : {}),
     };
   });
 

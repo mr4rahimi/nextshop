@@ -57,13 +57,14 @@ export async function planLink(db: Db, productId: string, itemId: string): Promi
   if (productId === itemId) throw new AccError("این کالا همین حالا کالای همین محصول است", 409);
 
   const [product, variants, item, itemAsProduct, itemAsVariant] = await Promise.all([
-    db.product.findUnique({ where: { id: productId }, select: { id: true, title: true, sku: true, stock: true } }),
+    db.product.findUnique({ where: { id: productId }, select: { id: true, title: true, sku: true, stock: true, isBundle: true } }),
     db.productVariant.count({ where: { productId } }),
     db.accItem.findUnique({ where: { id: itemId }, include: { model: { select: { title: true } } } }),
     db.product.findUnique({ where: { id: itemId }, select: { title: true } }),
     db.productVariant.findFirst({ where: { accItemId: itemId }, select: { title: true, product: { select: { title: true } } } }),
   ]);
   if (!product) throw new AccError("محصول پیدا نشد", 404);
+  if (product.isBundle) throw new AccError("این محصول ست است و کالای حسابداری ندارد؛ اجزایش را در فرم محصول تغییر دهید", 409);
   if (variants) throw new AccError("این محصول رنگ/سایز دارد؛ کالای هر تنوع را از «کالا و انبار ← ساخت محصول» به همان تنوع وصل کنید", 409);
   if (!item) throw new AccError("کالا پیدا نشد", 404);
   if (itemAsProduct) throw new AccError(`این کالا خودش کالای محصول «${itemAsProduct.title}» است`, 409);

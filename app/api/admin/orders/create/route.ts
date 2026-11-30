@@ -13,6 +13,7 @@ import type { OrderStatus, Prisma } from "@prisma/client";
 import { claimIfUnowned } from "@/lib/club/ownership";
 import { PURCHASE_TASK_SLUG, syncDealSafe } from "@/lib/worklist/deals";
 import { checkVariant, effectivePrice, resolveVariants } from "@/lib/variants";
+import { bundleParts } from "@/lib/bundles";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -183,6 +184,8 @@ export async function POST(req: Request) {
     }
   }
 
+  // ست: ترکیب لحظه‌ی فروش روی ردیف (docs/plans/bundles.md تصمیم ۷)
+  const parts = await bundleParts(prisma, items.filter((i) => !i.variantId).map((i) => i.productId));
   const orderItems: Prisma.OrderItemCreateWithoutOrderInput[] = [];
   let itemsTotal = 0n;
   /** ردیف‌هایی که قیمت خریدشان هنوز معلوم نیست — برای کار «تأمین کالا» */
@@ -210,6 +213,7 @@ export async function POST(req: Request) {
       titleSnapshot: title,
       skuSnapshot: v?.sku ?? p.sku ?? null,
       ...(v ? { variantId: v.id, variantTitleSnapshot: v.title } : {}),
+      ...(!v && parts.has(p.id) ? { bundleSnapshot: parts.get(p.id) as unknown as Prisma.InputJsonValue } : {}),
       // کل ردیف ذخیره می‌شود، نه واحد — `OrderItemCost` در schema
       ...(unitCost > 0n ? { cost: { create: { cost: unitCost * BigInt(qty) } } } : {}),
     });

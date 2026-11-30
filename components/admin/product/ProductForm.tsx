@@ -8,6 +8,7 @@ import AiTextStudio from "@/components/admin/product/AiTextStudio";
 import TextMeter from "@/components/admin/tools/TextMeter";
 import LinkTextarea from "@/components/admin/LinkTextarea";
 import VariantsSection from "./VariantsSection";
+import BundleSection from "./BundleSection";
 import SizeChartSection from "./SizeChartSection";
 import { isExternalDownload, sanitizeDownloadUrl } from "@/lib/download-link";
 import { categoryOptions } from "@/lib/category-tree";
@@ -370,6 +371,8 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
   const [saving, setSaving]         = useState(false);
   // قیمت از «قیمت آنلاین» حسابداری می‌آید (docs/plans/inventory-items.md بخش ۱۴)
   const [onlinePriced, setOnlinePriced] = useState(false);
+  /** ست (docs/plans/bundles.md) — قیمت و موجودی از اجزا */
+  const [isBundle, setIsBundle] = useState(false);
   useEffect(() => {
     if (!productId) return;
     fetch(`/api/admin/products/${productId}/online-price`).then((r) => (r.ok ? r.json() : null)).then((d) => setOnlinePriced(!!d?.managed)).catch(() => {});
@@ -682,6 +685,11 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
 
         {}
         <Section title="قیمت‌گذاری و موجودی" icon="💰">
+          {isBundle && (
+            <p className="mb-4 rounded-xl bg-blue-50 px-3 py-2 text-xs font-bold leading-6 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">
+              این محصول ست است: قیمت و موجودی‌اش خودکار از اجزا حساب می‌شود و عددهای این بخش نادیده گرفته می‌شوند. تنظیمش در بخش «ترکیب (ست)» پایین همین صفحه است.
+            </p>
+          )}
           {onlinePriced && (
             <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-6 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
               قیمت این محصول از «حسابداری ← کالا و انبار ← قیمت آنلاین» ساخته می‌شود و با هر تغییر قیمت فروشگاه دوباره نوشته می‌شود. قیمت دستی را در فرم کالا («قیمت آنلاین دستی») بدهید.
@@ -1022,7 +1030,8 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
         </Section>
 
         {/* تنوع رنگ/سایز — فقط با «تنوع محصول» روشن در تنظیمات (docs/plans/inventory-items.md فاز ۴) */}
-        {productId && <VariantsSection productId={productId} />}
+        {productId && <BundleSection productId={productId} onBundleChange={setIsBundle} />}
+        {productId && !isBundle && <VariantsSection productId={productId} />}
         {productId && (
           <SizeChartSection
             productId={productId}

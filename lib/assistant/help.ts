@@ -53,6 +53,7 @@ const TOPIC_PAGES: Record<string, string> = {
   aiTextBulk: "/admin/products/ai-text",
   aiSettings: "/admin/ai-settings",
   sizeGuide: "/admin/products",
+  bundles: "/admin/products",
   baleBot: "/admin/integration/bale-bot",
   integration: "/admin/integration",
   integrationConnections: "/admin/integration/connections",

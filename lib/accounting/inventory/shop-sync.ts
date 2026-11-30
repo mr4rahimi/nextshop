@@ -20,6 +20,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { recomputeProductStock } from "@/lib/variants";
 import { AccError } from "../errors";
+import { bundleIds, componentMoves, partsOf } from "@/lib/bundles";
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof prisma;
@@ -72,7 +73,8 @@ export async function shopStockPreview(db: Db = prisma): Promise<ShopSyncPreview
       ? db.accStock.groupBy({ by: ["productId"], where: { warehouseId: { in: sellable } }, _sum: { qty: true } })
       : Promise.resolve([] as { productId: string; _sum: { qty: number | null } }[]),
     db.accStockMove.groupBy({ by: ["productId"], _count: { _all: true } }),
-    db.product.findMany({ select: { id: true, title: true, sku: true, mainImage: true, stock: true } }),
+    // ست کالا ندارد؛ موجودی‌اش از اجزا ساخته می‌شود (docs/plans/bundles.md)
+    db.product.findMany({ where: { isBundle: false }, select: { id: true, title: true, sku: true, mainImage: true, stock: true } }),
     db.productVariant.findMany({ where: { isActive: true }, select: { id: true, productId: true, accItemId: true, stock: true, sku: true, title: true } }),
     db.accEvent.groupBy({
       by: ["type", "aggregateType", "status"],
@@ -97,10 +99,15 @@ export async function shopStockPreview(db: Db = prisma): Promise<ShopSyncPreview
   ).map((e) => e.aggregateId);
   const pendingQty = new Map<string, number>();
   if (pendingOrderIds.length) {
-    const items = await db.orderItem.findMany({ where: { orderId: { in: pendingOrderIds } }, select: { productId: true, variantId: true, qty: true } });
+    const items = await db.orderItem.findMany({ where: { orderId: { in: pendingOrderIds } }, select: { productId: true, variantId: true, qty: true, bundleSnapshot: true } });
+    const bundles = await bundleIds(db, items.filter((i) => !i.variantId).map((i) => i.productId));
     for (const i of items) {
-      const k = i.variantId ? `v:${i.variantId}` : `p:${i.productId}`;
-      pendingQty.set(k, (pendingQty.get(k) ?? 0) + i.qty);
+      // ردیف ست موجودی اجزا را کم کرده است
+      const lines = bundles.has(i.productId) && !i.variantId ? componentMoves(await partsOf(db, i.productId, i.bundleSnapshot), i.qty) : [i];
+      for (const l of lines) {
+        const k = l.variantId ? `v:${l.variantId}` : `p:${l.productId}`;
+        pendingQty.set(k, (pendingQty.get(k) ?? 0) + l.qty);
+      }
     }
   }
 

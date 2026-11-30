@@ -93,6 +93,8 @@ interface Props {
   variants?: VariantView | null;
   /** راهنمای سایز پوشاک — null یعنی دکمه نمی‌آید (docs/features/size-guide.md) */
   sizeChart?: SizeChart | null;
+  /** اجزای ست — null یعنی محصول ست نیست (docs/plans/bundles.md) */
+  bundle?: { title: string; slug: string | null; image: string | null; qty: number; unitPrice: string }[] | null;
   reviewStats?: ReviewStats;
   categoryRelated?: RelatedProduct[];
   brandRelated?: RelatedProduct[];
@@ -224,7 +226,7 @@ function RelatedSection({ title, products }: { title: string; products: RelatedP
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
-export default function ProductDetailClient({ product: base, variants, sizeChart = null, reviewStats, categoryRelated = [], brandRelated = [], manualRelated = [], sitePhone = null }: Props) {
+export default function ProductDetailClient({ product: base, variants, sizeChart = null, bundle = null, reviewStats, categoryRelated = [], brandRelated = [], manualRelated = [], sitePhone = null }: Props) {
   // تنوع انتخاب‌شده قیمت، موجودی و عکس‌ها را عوض می‌کند؛ بی‌تنوع `product` همان `base` است
   const { current: variant, choose } = useVariantSelection(variants);
   const product = useMemo(() => {
@@ -555,6 +557,35 @@ export default function ProductDetailClient({ product: base, variants, sizeChart
                           </div>
                         )}
                         {variants && variant && <VariantPicker view={variants} current={variant} onChoose={choose} />}
+                      </div>
+                    )}
+
+                    {/* اجزای ست */}
+                    {bundle && bundle.length > 0 && (
+                      <div className="pt-4 border-t border-gray-200 dark:border-white/5 space-y-2">
+                        <p className="text-[12px] font-black text-gray-700 dark:text-gray-300">این ست شامل:</p>
+                        {bundle.map((b, i) => {
+                          const row = (
+                            <>
+                              {b.image ? <img src={b.image} alt="" className="w-10 h-10 rounded-lg object-cover bg-gray-50 dark:bg-white/5" /> : <div className="w-10 h-10 rounded-lg bg-gray-100 dark:bg-white/5" />}
+                              <span className="flex-1 text-[12px] font-bold text-gray-700 dark:text-gray-300 line-clamp-2">
+                                {b.qty > 1 && <span className="text-gray-400">{toFarsiNum(b.qty)} × </span>}
+                                {b.title}
+                              </span>
+                              <span className="text-[11px] font-bold text-gray-400 tabular-nums shrink-0">{formatPrice(b.unitPrice)}</span>
+                            </>
+                          );
+                          return b.slug ? (
+                            <a key={i} href={`/products/${b.slug}`} className="flex items-center gap-3 rounded-xl p-1.5 hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">{row}</a>
+                          ) : (
+                            <div key={i} className="flex items-center gap-3 p-1.5">{row}</div>
+                          );
+                        })}
+                        {hasPrice && Number(product.price) > Number(displayPrice) && (
+                          <p className="text-[11px] font-black text-emerald-600 dark:text-emerald-400">
+                            خرید ست: {formatPrice(String(Number(product.price) - Number(displayPrice)))} تومان ارزان‌تر از خرید جداگانه
+                          </p>
+                        )}
                       </div>
                     )}
 

@@ -17,6 +17,7 @@ import { dayKey } from "../dates";
 import type { Actor } from "../ledger/post";
 import { partyForPlatform, partyForSupplier, partyForUser } from "../parties";
 import { saveInvoice, voidInvoice, returnedQty, type InvoiceLineInput } from "./service";
+import { bundleIds, expandBundle, partsOf } from "@/lib/bundles";
 
 type Tx = Prisma.TransactionClient;
 
@@ -45,6 +46,34 @@ async function vatDefaults(tx: Tx, productIds: string[]) {
   });
 }
 
+/**
+ * ردیف ست ← ردیف‌های جزء با فی تکی و سهم تخفیف ست (docs/plans/bundles.md تصمیم ۶).
+ * `paidTotal` مبلغ کل ردیف ست است (فی ست × تعداد).
+ */
+async function bundleLines(
+  tx: Tx,
+  bundleId: string,
+  bundleTitle: string,
+  snapshot: Prisma.JsonValue | null | undefined,
+  bundleQty: number,
+  paidTotal: bigint,
+  extra: { orderItemId?: string | null } = {},
+): Promise<InvoiceLineInput[]> {
+  const parts = await partsOf(tx, bundleId, snapshot);
+  if (!parts.length) throw new AccError(`ست «${bundleTitle}» جزئی ندارد؛ فاکتورش را دستی ثبت کنید`);
+  const vat = await vatDefaults(tx, parts.map((p) => p.itemId));
+  return expandBundle(parts, bundleQty, paidTotal).map((l) => ({
+    productId: l.part.itemId,
+    title: l.part.title,
+    qty: l.qty,
+    unitPrice: l.unitPrice,
+    discount: l.discount,
+    orderItemId: extra.orderItemId ?? null,
+    bundleTitle,
+    ...vat(l.part.itemId),
+  }));
+}
+
 /** فاکتور فروش سفارش سایت یا تلفنی — لحظه‌ی کسر موجودی */
 export async function saleFromOrder(tx: Tx, orderId: string, at: Date): Promise<AccInvoice | null> {
   const existing = await tx.accInvoice.findUnique({ where: { sourceKey: orderSaleKey(orderId) } });
@@ -61,15 +90,17 @@ export async function saleFromOrder(tx: Tx, orderId: string, at: Date): Promise<
   // ردیف تنوع ← کالای حسابداریِ همان تنوع (فاز ۴)؛ تنوعِ بی‌کالا ← کالای خود محصول
   const itemOf = await variantItems(tx, order.items);
   const vat = await vatDefaults(tx, order.items.map((i) => itemOf(i)));
-  const lines: InvoiceLineInput[] = order.items.map((i) => ({
-    productId: itemOf(i),
-    title: i.titleSnapshot,
-    qty: i.qty,
+  const bundles = await bundleIds(tx, order.items.filter((i) => !i.variantId).map((i) => i.productId));
+  const lines: InvoiceLineInput[] = [];
+  for (const i of order.items) {
     // قیمت مؤثر همان است که مشتری پرداخته؛ فروش ویژه تخفیف حساب نمی‌شود
-    unitPrice: i.unitSalePrice && i.unitSalePrice > 0n ? i.unitSalePrice : i.unitPrice,
-    orderItemId: i.id,
-    ...vat(itemOf(i)),
-  }));
+    const unit = i.unitSalePrice && i.unitSalePrice > 0n ? i.unitSalePrice : i.unitPrice;
+    if (bundles.has(i.productId) && !i.variantId) {
+      lines.push(...(await bundleLines(tx, i.productId, i.titleSnapshot, i.bundleSnapshot, i.qty, unit * BigInt(i.qty), { orderItemId: i.id })));
+      continue;
+    }
+    lines.push({ productId: itemOf(i), title: i.titleSnapshot, qty: i.qty, unitPrice: unit, orderItemId: i.id, ...vat(itemOf(i)) });
+  }
 
   // `discountTotal` سفارش کیف پول را هم دارد — کیف پول روش پرداخت است، نه تخفیف (فاز ۶)
   const wallet = order.payments
@@ -173,10 +204,15 @@ export async function saleFromIntegOrder(tx: Tx, rowId: string): Promise<AccInvo
 
   const platform = await tx.integPlatform.findUnique({ where: { code: row.platformCode }, select: { name: true } });
   const party = await partyForPlatform(tx, row.platformCode, platform?.name ?? row.platformCode);
+  const price = row.unitPrice && row.unitPrice > 0 ? BigInt(Math.round(row.unitPrice)) : 0n;
+  // نگاشت به ست (docs/plans/bundles.md) ← ردیف‌های جزء
+  const isBundle = !row.shopVariantId && (await bundleIds(tx, [link.externalId])).has(link.externalId);
   // قلم تنوع‌دار (docs/integrations/create-products.md) ← کالای حسابداری همان تنوع
   const itemId = (await variantItems(tx, [{ productId: link.externalId, variantId: row.shopVariantId }]))({ productId: link.externalId, variantId: row.shopVariantId });
-  const vat = await vatDefaults(tx, [itemId]);
-  const price = row.unitPrice && row.unitPrice > 0 ? BigInt(Math.round(row.unitPrice)) : 0n;
+  const vat = await vatDefaults(tx, isBundle ? [] : [itemId]);
+  const lines: InvoiceLineInput[] = isBundle
+    ? await bundleLines(tx, link.externalId, row.productTitle, row.bundleSnapshot, row.qty, price * BigInt(row.qty))
+    : [{ productId: itemId, title: row.productTitle, qty: row.qty, unitPrice: price, ...vat(itemId) }];
   const buyer = [row.customerName, row.customerPhone].filter(Boolean).join(" — ");
 
   return saveInvoice(
@@ -197,7 +233,7 @@ export async function saleFromIntegOrder(tx: Tx, rowId: string): Promise<AccInvo
       channel: "MARKETPLACE",
       platformCode: row.platformCode,
       sourceKey: integSaleKey(row.id),
-      lines: [{ productId: itemId, title: row.productTitle, qty: row.qty, unitPrice: price, ...vat(itemId) }],
+      lines,
     },
     { issue: true, shopStock: false },
     AUTO_ACTOR,
@@ -233,7 +269,7 @@ export async function purchaseFromTask(tx: Tx, taskId: string): Promise<AccInvoi
   const items = await tx.orderItem.findMany({
     where: { orderId: task.entityId },
     orderBy: { id: "asc" },
-    select: { id: true, productId: true, variantId: true, titleSnapshot: true, qty: true, cost: { select: { cost: true } } },
+    select: { id: true, productId: true, variantId: true, titleSnapshot: true, qty: true, bundleSnapshot: true, cost: { select: { cost: true } } },
   });
   const priced = items.filter((i) => i.cost && i.cost.cost > 0n);
   if (!priced.length) return null;
@@ -241,12 +277,23 @@ export async function purchaseFromTask(tx: Tx, taskId: string): Promise<AccInvoi
   const party = await partyForSupplier(tx, task.supplierId);
   const itemOf = await variantItems(tx, items);
   const order = await tx.order.findUnique({ where: { id: task.entityId }, select: { orderNumber: true } });
-  const lines: InvoiceLineInput[] = priced.map((i) => {
+  const bundles = await bundleIds(tx, priced.filter((i) => !i.variantId).map((i) => i.productId));
+  const lines: InvoiceLineInput[] = [];
+  for (const i of priced) {
     // قیمت خرید کل ردیف ذخیره شده؛ فی گرد به بالا و خرده به‌صورت تخفیف تا جمع دقیق بماند
     const cost = i.cost!.cost;
+    if (bundles.has(i.productId) && !i.variantId) {
+      // خرید ست = خرید اجزا؛ مبلغ به نسبت قیمت فروش اجزا پخش می‌شود (docs/plans/bundles.md)
+      for (const l of await bundleLines(tx, i.productId, i.titleSnapshot, i.bundleSnapshot, i.qty, cost, { orderItemId: i.id })) {
+        const net = l.unitPrice * BigInt(l.qty) - (l.discount ?? 0n);
+        const unit = (net + BigInt(l.qty) - 1n) / BigInt(l.qty);
+        lines.push({ productId: l.productId, title: l.title, qty: l.qty, unitPrice: unit, discount: unit * BigInt(l.qty) - net, orderItemId: i.id, bundleTitle: l.bundleTitle });
+      }
+      continue;
+    }
     const unit = (cost + BigInt(i.qty) - 1n) / BigInt(i.qty);
-    return { productId: itemOf(i), title: i.titleSnapshot, qty: i.qty, unitPrice: unit, discount: unit * BigInt(i.qty) - cost, orderItemId: i.id };
-  });
+    lines.push({ productId: itemOf(i), title: i.titleSnapshot, qty: i.qty, unitPrice: unit, discount: unit * BigInt(i.qty) - cost, orderItemId: i.id });
+  }
 
   return saveInvoice(
     tx,

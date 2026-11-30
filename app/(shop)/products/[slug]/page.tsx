@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { serialize } from "@/lib/serialize";
 import ProductDetailClient from "@/components/store/product/ProductDetailClient";
 import { loadVariantView } from "@/lib/variants";
+import { loadBundleView } from "@/lib/bundles";
 import { loadSizeChart } from "@/lib/size-guide-server";
 import {
   SITE_URL,
@@ -140,7 +141,11 @@ async function getProduct(slug: string) {
 
     // تنوع (فاز ۴، docs/plans/inventory-items.md): فقط با کلید روشن و تنوع فعال؛ آن وقت
     // همه‌ی عکس‌ها با رنگشان (بقیه‌ی محصولات همان ۱۰ عکس قبلی را می‌گیرند)
-    const [variants, sizeChart] = await Promise.all([loadVariantView(product), loadSizeChart(product.id)]);
+    const [variants, sizeChart, bundle] = await Promise.all([
+      loadVariantView(product),
+      loadSizeChart(product.id),
+      product.isBundle ? loadBundleView(product.id) : Promise.resolve(null),
+    ]);
     const variantImages = variants
       ? await prisma.productImage.findMany({
           where: { productId: product.id },
@@ -316,6 +321,7 @@ async function getProduct(slug: string) {
       ...(variantImages ? { images: variantImages } : {}),
       variants: variants ? serialize(variants) : null,
       sizeChart,
+      bundle,
       categoryRelated,
       brandRelated,
       manualRelated,
@@ -685,6 +691,7 @@ export default async function ProductDetailPage({
         product={product}
         variants={product.variants}
         sizeChart={product.sizeChart}
+        bundle={product.bundle}
         reviewStats={
           product.reviewStats
         }

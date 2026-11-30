@@ -4,6 +4,7 @@ import { loadPointRules, expiryDate } from "./points";
 import { rewardReferralOnFirstPurchase } from "./referral";
 import { chargeBase, earnPoints } from "./credit-calc";
 import { availableFrom, creditSettings } from "./credit";
+import { bundleIds, partsOf } from "@/lib/bundles";
 
 /**
  * موتور پاداش باشگاه — امتیاز و سطح
@@ -111,8 +112,16 @@ export async function awardPurchasePoints(
   const cs = await creditSettings();
   let base = grandTotal;
   if (cs.onProfit && profile?.tier?.cardChargeBp != null) {
-    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { shippingFee: true, items: { select: { productId: true, variantId: true, qty: true } } } });
+    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { shippingFee: true, items: { select: { productId: true, variantId: true, qty: true, bundleSnapshot: true } } } });
     if (order) {
+      // ردیف ست ← اجزایش (docs/plans/bundles.md)؛ itemId جزء خودش کالای حسابداری است
+      const bundles = await bundleIds(prisma, order.items.filter((i) => !i.variantId).map((i) => i.productId));
+      const flat: { productId: string; variantId: string | null; qty: number }[] = [];
+      for (const i of order.items) {
+        if (!bundles.has(i.productId) || i.variantId) flat.push(i);
+        else for (const p of await partsOf(prisma, i.productId, i.bundleSnapshot)) flat.push({ productId: p.itemId, variantId: null, qty: p.qty * i.qty });
+      }
+      order.items = flat.map((f) => ({ ...f, bundleSnapshot: null }));
       const vIds = order.items.map((i) => i.variantId).filter((x): x is string => !!x);
       const vMap = new Map(
         vIds.length ? (await prisma.productVariant.findMany({ where: { id: { in: vIds }, accItemId: { not: null } }, select: { id: true, accItemId: true } })).map((v) => [v.id, v.accItemId!]) : [],

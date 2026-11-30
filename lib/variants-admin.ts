@@ -62,8 +62,14 @@ async function itemSellableStock(tx: Tx, itemIds: string[]) {
 }
 
 export async function saveVariants(tx: Tx, productId: string, input: VariantsInput) {
-  const product = await tx.product.findUnique({ where: { id: productId }, select: { id: true } });
+  const product = await tx.product.findUnique({ where: { id: productId }, select: { id: true, isBundle: true } });
   if (!product) throw new VariantError("محصول پیدا نشد");
+  // ست (docs/plans/bundles.md تصمیم ۸): ست تنوع ندارد، و جزء بی‌تنوع یک ست نمی‌تواند تنوع‌دار شود
+  if (input.variants.length && product.isBundle) throw new VariantError("این محصول ست است و تنوع نمی‌گیرد");
+  if (input.variants.length) {
+    const used = await tx.productBundleItem.findFirst({ where: { productId, variantId: null }, select: { bundle: { select: { title: true } } } });
+    if (used) throw new VariantError(`این محصول بی‌تنوع در ست «${used.bundle.title}» آمده؛ اول آن را از ست بردارید`);
+  }
   const axisIds = input.axes.map((a) => a.attributeId);
   if (new Set(axisIds).size !== axisIds.length) throw new VariantError("یک ویژگی دو بار آمده");
   if (input.variants.length && !axisIds.length) throw new VariantError("دست‌کم یک ویژگی (مثل رنگ) انتخاب کنید");

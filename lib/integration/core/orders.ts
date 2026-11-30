@@ -6,6 +6,8 @@ import { writeLog } from "./log";
 import { enrollMarketplaceCustomer } from "@/lib/club/marketplace";
 import { emitAccEventSafe } from "@/lib/accounting/events";
 import { LATE_ORDER_MS, type OrderItemInfo } from "@/lib/integration/types";
+import { bundleParts } from "@/lib/bundles";
+import type { Prisma } from "@prisma/client";
 
 // تپسی‌شاپ هر سفارش را از دو راه می‌دهد: وب‌هوک با کلید `${orderId}:${orderItemId}` و
 // polling با کلید `${orderId}:${sku}`. کلید یکتا این دو را یکی نمی‌بیند و هر سفارش دو بار
@@ -131,6 +133,14 @@ export async function fetchAndProcessOrders(
       // هر چرخه دوباره تلاش شود، صریحاً NEEDS_MAPPING می‌شود تا در ادمین دیده شود.
       const needsMapping = !link;
 
+      // نگاشت به ست: ترکیب لحظه‌ی دریافت برای فاکتور (docs/plans/bundles.md تصمیم ۷)
+      let bundleSnapshot: Prisma.InputJsonValue | undefined;
+      if (link && !shopVariantId) {
+        const shop = await prisma.integMappingLink.findFirst({ where: { mappingId: link.mappingId, platformCode: "shop" }, select: { externalId: true } });
+        const parts = shop ? (await bundleParts(prisma, [shop.externalId])).get(shop.externalId) : undefined;
+        if (parts?.length) bundleSnapshot = parts as unknown as Prisma.InputJsonValue;
+      }
+
       const row = await prisma.integOrder.create({
         data: {
           mappingId:           link?.mappingId ?? null,
@@ -140,6 +150,7 @@ export async function fetchAndProcessOrders(
           platformOrderItemId: item.platformOrderItemId ?? null,
           platformVariantId:   item.platformVariantId ?? null,
           shopVariantId,
+          bundleSnapshot,
           productTitle:        item.title ?? "(بدون عنوان)",
           qty:                 item.qty,
           unitPrice:           item.unitPrice ?? null,
