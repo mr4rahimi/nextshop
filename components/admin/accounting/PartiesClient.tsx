@@ -13,7 +13,7 @@ import PartyForm, { type PartyRecord } from "./PartyForm";
 import { api, Badge, BalanceLabel, btn, Card, Chips, Empty, ErrorText, inputCls, Money, PageHeader, Stat } from "./ui";
 import { Plus } from "lucide-react";
 
-type Row = PartyRecord & { balance: string };
+type Row = PartyRecord & { balance: string; installOrgs?: { id: string; name: string; color: string | null }[] };
 interface Data {
   parties: Row[];
   total: number;
@@ -21,7 +21,7 @@ interface Data {
   can: { manage: boolean };
 }
 
-type RoleF = "" | "customer" | "supplier" | "employee" | "marketplace";
+type RoleF = "" | "customer" | "supplier" | "employee" | "marketplace" | "installment";
 type BalF = "" | "debtor" | "creditor";
 
 export default function PartiesClient() {
@@ -91,6 +91,7 @@ export default function PartiesClient() {
             { value: "supplier", label: "تأمین‌کننده" },
             { value: "employee", label: "کارمند" },
             { value: "marketplace", label: "بازارگاه" },
+            { value: "installment", label: "اقساطی" },
           ]}
         />
         <Chips<BalF>
@@ -119,6 +120,11 @@ export default function PartiesClient() {
                 {p.isSupplier && <Badge tone="blue">تأمین‌کننده</Badge>}
                 {p.isEmployee && <Badge tone="amber">کارمند</Badge>}
                 {p.isMarketplace && <Badge tone="blue">بازارگاه</Badge>}
+                {p.installOrgs?.map((o) => (
+                  <span key={o.id} className="rounded-full px-2 py-0.5 text-[10px] font-bold" style={{ color: o.color || "#4f46e5", background: `${o.color || "#4f46e5"}14` }}>
+                    اقساط {o.name}
+                  </span>
+                ))}
               </span>
               <span className="block text-[11px] text-gray-400 mt-0.5">
                 کد {faNum(p.code)}

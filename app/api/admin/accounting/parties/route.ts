@@ -22,9 +22,14 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const roleParam = url.searchParams.get("role") as PartyRole | null;
   const role = roleParam && ROLES.includes(roleParam) ? roleParam : null;
+  // «اقساطی»: کسانی که خرید اقساطی باز دارند (org-installments.md بخش ۹.۵)
+  const installment = url.searchParams.get("role") === "installment";
   const take = Math.min(Number(url.searchParams.get("take")) || 100, 300);
   const balanceFilter = url.searchParams.get("balance");
-  const where = partyWhere(url.searchParams.get("q"), role, url.searchParams.get("inactive") === "1");
+  const baseWhere = partyWhere(url.searchParams.get("q"), role, url.searchParams.get("inactive") === "1");
+  const where = installment
+    ? { AND: [baseWhere, { id: { in: (await prisma.accOrgContract.findMany({ where: { status: "ACTIVE" }, distinct: ["partyId"], select: { partyId: true } })).map((c) => c.partyId) } }] }
+    : baseWhere;
 
   const [parties, total, bal] = await Promise.all([
     prisma.accParty.findMany({ where, orderBy: [{ name: "asc" }], take: balanceFilter ? 2000 : take }),
@@ -36,6 +41,13 @@ export async function GET(req: Request) {
   if (balanceFilter === "debtor") rows = rows.filter((r) => r.balance > 0n).sort((a, b) => (b.balance > a.balance ? 1 : -1));
   if (balanceFilter === "creditor") rows = rows.filter((r) => r.balance < 0n).sort((a, b) => (a.balance > b.balance ? 1 : -1));
   rows = rows.slice(0, take);
+  // سازمان(های) اقساط هر شخص — نشان کنار نام
+  const orgRows = rows.length
+    ? await prisma.accOrgContract.findMany({ where: { partyId: { in: rows.map((r) => r.id) }, status: "ACTIVE" }, distinct: ["partyId", "orgId"], select: { partyId: true, org: { select: { id: true, name: true, color: true } } } })
+    : [];
+  const orgsOf = new Map<string, { id: string; name: string; color: string | null }[]>();
+  for (const o of orgRows) orgsOf.set(o.partyId, [...(orgsOf.get(o.partyId) ?? []), o.org]);
+  const out = rows.map((r) => ({ ...r, installOrgs: orgsOf.get(r.id) ?? [] }));
 
   // جمع طلب و بدهی کل — بالای صفحه
   let receivable = 0n;
@@ -47,7 +59,7 @@ export async function GET(req: Request) {
 
   return NextResponse.json(
     serialize({
-      parties: rows,
+      parties: out,
       total,
       summary: { receivable, payable },
       can: { manage: can(guard.access, "ACC_PARTY_MANAGE") },

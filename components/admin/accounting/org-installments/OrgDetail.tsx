@@ -5,14 +5,16 @@
  * و «ثبت دریافت» ماهانه با تطبیق فایل اکسل سازمان. docs/plans/org-installments.md
  */
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Download, FileSpreadsheet, FileText, Hourglass, Pencil, Phone, Printer, Search, Upload, Wallet } from "lucide-react";
+import { AlertTriangle, BookOpen, CalendarClock, Download, FileSpreadsheet, FileText, Hourglass, Info, Pencil, Phone, Printer, Search, Upload, Users, Wallet } from "lucide-react";
 import JalaliDatePicker from "@/components/admin/JalaliDatePicker";
 import { formatJalali } from "@/lib/club/jalali";
 import { faNum, formatAmount, parseAmountInput } from "@/lib/accounting/money";
 import { api, Badge, btn, Card, Chips, Empty, ErrorText, Field, inputCls, PageHeader, Sheet, Stat } from "../ui";
 import { ADJ_LABEL, B, ContractSheet, Mini, OrgForm, Progress, STATUS_LABEL, Terms, orgColor, pct, periodFa, type Org } from "./shared";
 import { LetterSheet } from "./OrgLetters";
+import { PersonSheet } from "./PersonInstallments";
 
 interface MonthRow {
   period: string;
@@ -53,6 +55,9 @@ interface ContractRow {
   status: "ACTIVE" | "DONE" | "VOID";
   createdAt: string;
   paid: string;
+  paidCount?: number;
+  lastDue?: string | null;
+  planPending?: boolean;
   voidReason: string | null;
   legacyRef: string | null;
 }
@@ -183,6 +188,7 @@ export default function OrgDetail({ id }: { id: string }) {
   const c = orgColor(o.color);
   const k = d.kpi;
   const firstOpen = d.months.find((m) => B(m.remaining) > 0n && m.period <= k.period)?.period ?? k.period;
+  const pendingList = d.contracts.filter((x) => x.planPending && x.status === "ACTIVE");
 
   return (
     <div className="space-y-4">
@@ -209,6 +215,14 @@ export default function OrgDetail({ id }: { id: string }) {
         }
         actions={
           <>
+            <Link href={`/admin/accounting/installment-orgs/people?orgId=${o.id}`} className={btn.soft}>
+              <Users className="h-4 w-4" aria-hidden /> اقساط اشخاص
+            </Link>
+            {!o.selfPay && (
+              <Link href={`/admin/accounting/parties/${o.partyId}`} className={btn.soft} title="همه‌ی گردش حساب سازمان: فروش‌های اقساطی، دریافت‌ها و مانده">
+                <BookOpen className="h-4 w-4" aria-hidden /> صورت‌حساب سازمان
+              </Link>
+            )}
             {d.can.settle && (
               <button onClick={() => setSettle(firstOpen)} className={btn.primary}>
                 <Wallet className="h-4 w-4" aria-hidden /> {o.selfPay ? "دریافت قسط از مشتری" : "ثبت دریافت از سازمان"}
@@ -245,6 +259,23 @@ export default function OrgDetail({ id }: { id: string }) {
         <p className="flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
           <AlertTriangle className="h-4 w-4" aria-hidden /> مانده‌ی حساب سازمان در دفتر ({formatAmount(B(k.ledgerBalance))}) با بدهی اقساط فرق دارد — احتمالاً دریافت یا سندی دستی به نام سازمان ثبت شده.
         </p>
+      )}
+
+      {pendingList.length > 0 && (
+        <Card className="border-amber-200 bg-amber-50/60 p-4 dark:border-amber-500/20 dark:bg-amber-500/5">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <CalendarClock className="h-4 w-4 text-amber-600" aria-hidden />
+            <p className="text-sm font-black text-amber-900 dark:text-amber-200">{faNum(pendingList.length)} خرید منتظر قسط‌بندی</p>
+            <span className="text-[11px] text-amber-800/80 dark:text-amber-200/70">تعداد قسطشان هنوز قطعی نیست؛ وقتی فهرست سازمان رسید روی هر کدام بزنید و «قسط‌بندی» کنید.</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {pendingList.map((x) => (
+              <button key={x.id} onClick={() => setContract(x.id)} className="rounded-lg border border-amber-200 bg-white px-2.5 py-1 text-xs font-bold text-amber-900 hover:shadow dark:border-amber-500/20 dark:bg-white/5 dark:text-amber-100">
+                {x.customerName} · {formatAmount(B(x.total))} · {formatJalali(new Date(x.createdAt))}
+              </button>
+            ))}
+          </div>
+        </Card>
       )}
 
       {d.aging.some((a) => B(a.amount) > 0n) && (
@@ -357,7 +388,7 @@ export default function OrgDetail({ id }: { id: string }) {
                   {customers.map((x) => (
                     <tr key={x.partyId} onClick={() => setCustomer(x.partyId)} className="cursor-pointer hover:bg-gray-50 dark:hover:bg-white/5">
                       <td className="px-3 py-2.5">
-                        <p className="font-black">{x.name}</p>
+                        <p className="font-black text-blue-700 dark:text-blue-300">{x.name}</p>
                         <p className="text-[11px] text-gray-500">
                           {x.employeeCode && `پرسنلی ${faNum(x.employeeCode)} · `}
                           {x.mobile ? <span dir="ltr">{faNum(x.mobile)}</span> : "بی موبایل"}
@@ -395,7 +426,8 @@ export default function OrgDetail({ id }: { id: string }) {
                 <span className="min-w-0 flex-1">
                   <span className="block font-black">{x.customerName}</span>
                   <span className="block text-[11px] text-gray-500">
-                    {formatJalali(new Date(x.createdAt))} · {faNum(x.months)} قسط
+                    {formatJalali(new Date(x.createdAt))} · {x.paidCount !== undefined ? `قسط ${faNum(x.paidCount)} از ${faNum(x.months)} دریافت شد` : `${faNum(x.months)} قسط`}
+                    {x.lastDue && x.status === "ACTIVE" && ` · تا ${formatJalali(new Date(x.lastDue))}`}
                     {x.employeeCode && ` · پرسنلی ${faNum(x.employeeCode)}`}
                     {x.letterNo && ` · معرفی‌نامه ${x.letterNo}`}
                     {x.legacyRef && ` · وب حساب ${faNum(Number(x.legacyRef.split(":")[1] ?? 0))}`}
@@ -405,6 +437,7 @@ export default function OrgDetail({ id }: { id: string }) {
                   <span className="block font-black tabular-nums">{formatAmount(B(x.total))}</span>
                   <span className="block text-[10px] text-gray-400">دریافت {formatAmount(B(x.paid))} از {formatAmount(B(x.net))}</span>
                 </span>
+                {x.planPending && x.status === "ACTIVE" && <Badge tone="amber">منتظر قسط‌بندی</Badge>}
                 <Badge tone={x.status === "DONE" ? "green" : x.status === "VOID" ? "red" : "blue"}>{STATUS_LABEL[x.status]}</Badge>
               </button>
             ))}
@@ -560,7 +593,7 @@ export default function OrgDetail({ id }: { id: string }) {
           }}
         />
       )}
-      {period && <PeriodSheet orgId={id} period={period} canSettle={d.can.settle} onSettle={() => (setSettle(period), setPeriod(null))} onClose={() => setPeriod(null)} />}
+      {period && <PeriodSheet orgId={id} period={period} canSettle={d.can.settle} onSettle={() => (setSettle(period), setPeriod(null))} onClose={() => setPeriod(null)} onPerson={setCustomer} />}
       {settle && (
         <SettleSheet
           orgId={id}
@@ -576,27 +609,7 @@ export default function OrgDetail({ id }: { id: string }) {
           }}
         />
       )}
-      {customer && (
-        <Sheet open onClose={() => setCustomer(null)} title={d.customers.find((x) => x.partyId === customer)?.name ?? "مشتری"}>
-          <div className="space-y-2">
-            {d.contracts
-              .filter((x) => x.partyId === customer)
-              .map((x) => (
-                <button key={x.id} onClick={() => setContract(x.id)} className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-100 px-3 py-2.5 text-right hover:bg-gray-50 dark:border-white/5 dark:hover:bg-white/5">
-                  <span>
-                    <span className="block text-sm font-black">قرارداد {faNum(x.number)}</span>
-                    <span className="block text-[11px] text-gray-500">{formatJalali(new Date(x.createdAt))}</span>
-                  </span>
-                  <span className="text-left">
-                    <span className="block font-black tabular-nums">{formatAmount(B(x.total))}</span>
-                    <span className="block text-[10px] text-gray-400">دریافت {formatAmount(B(x.paid))} از {formatAmount(B(x.net))}</span>
-                  </span>
-                  <Badge tone={x.status === "DONE" ? "green" : x.status === "VOID" ? "red" : "blue"}>{STATUS_LABEL[x.status]}</Badge>
-                </button>
-              ))}
-          </div>
-        </Sheet>
-      )}
+      {customer && <PersonSheet partyId={customer} name={d.customers.find((x) => x.partyId === customer)?.name ?? "مشتری"} onClose={() => setCustomer(null)} onChanged={load} />}
       {contract && <ContractSheet id={contract} onClose={() => setContract(null)} onChanged={load} />}
     </div>
   );
@@ -642,16 +655,41 @@ function SettlementLine({ s, orgId, canVoid, onChanged }: { s: SettlementRow; or
 
 // ── فهرست یک ماه ─────────────────────────────────────────────────────────
 
+interface Part {
+  contractId: string;
+  contract: number;
+  seq: number;
+  months: number;
+  dueDate: string;
+  amount: string;
+  paid: string;
+  legacyPaid: string;
+  legacyPaidAt: string | null;
+  receipts: { number: number; date: string }[];
+  pending: boolean;
+}
 interface PeriodData {
   period: string;
   label: string;
-  rows: { partyId: string; name: string; mobile: string | null; nationalId: string | null; employeeCode: string | null; due: string; dueGross: string; duePaid: string; overdue: string; remaining: string; toPay: string; contracts: number[] }[];
+  rows: { partyId: string; name: string; mobile: string | null; nationalId: string | null; employeeCode: string | null; due: string; dueGross: string; duePaid: string; overdue: string; overdueCount: number; remaining: string; toPay: string; contracts: number[]; parts: Part[] }[];
   total: string;
   totalGross: string;
   toPay: string;
+  paid: string;
 }
 
-function PeriodSheet({ orgId, period, canSettle, onSettle, onClose }: { orgId: string; period: string; canSettle: boolean; onSettle: () => void; onClose: () => void }) {
+/** «قسط ۳ از ۶» هر قسط این ماه + اینکه قبلاً از کجا دریافت شده */
+function partText(p: Part) {
+  return `قسط ${faNum(p.seq)} از ${faNum(p.months)}${p.pending ? " (منتظر قسط‌بندی)" : ""}`;
+}
+function paidFrom(p: Part) {
+  const out: string[] = [];
+  if (B(p.legacyPaid) > 0n) out.push(`وب حساب${p.legacyPaidAt ? ` ${formatJalali(new Date(p.legacyPaidAt))}` : ""}`);
+  for (const r of p.receipts) out.push(`دریافت ${faNum(r.number)} (${formatJalali(new Date(r.date))})`);
+  return out.join("، ");
+}
+
+function PeriodSheet({ orgId, period, canSettle, onSettle, onClose, onPerson }: { orgId: string; period: string; canSettle: boolean; onSettle: () => void; onClose: () => void; onPerson: (partyId: string) => void }) {
   const [d, setD] = useState<PeriodData | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -663,7 +701,8 @@ function PeriodSheet({ orgId, period, canSettle, onSettle, onClose }: { orgId: s
     <Sheet
       open
       onClose={onClose}
-      title={`اقساط ${periodFa(period)}`}
+      title={`فهرست اقساط ${periodFa(period)}`}
+      help="accountingOrgInstallments"
       wide
       footer={
         <div className="flex flex-wrap gap-2">
@@ -682,40 +721,78 @@ function PeriodSheet({ orgId, period, canSettle, onSettle, onClose }: { orgId: s
         error ? <ErrorText>{error}</ErrorText> : <p className="text-xs text-gray-400">…</p>
       ) : (
         <div className="space-y-3">
-          <div className="grid grid-cols-3 gap-2">
+          <p className="flex gap-2 rounded-xl bg-blue-50 px-3 py-2 text-xs font-bold leading-6 text-blue-800 dark:bg-blue-500/10 dark:text-blue-200">
+            <Info className="mt-1 h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              این فهرست فقط نمایش است و چیزی ثبت نمی‌کند. برچسب سبز «دریافت شد» یعنی قسط این ماهِ آن نفر <b>قبلاً</b> ثبت شده — یا در وب حساب پیش از انتقال (با تاریخش؛ سازمان گاهی قسط ماه بعد را زودتر می‌دهد) یا با یک «دریافت» در همین پنل. سیستم هیچ قسطی را خودش دریافت‌شده نمی‌زند؛ دریافت تازه را با «ثبت دریافت این ماه» بزنید.
+            </span>
+          </p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Mini label="کسر از حقوق کارمندان" value={formatAmount(B(d.totalGross))} />
             <Mini label="قسط این ماه (سهم فروشگاه)" value={formatAmount(B(d.total))} />
-            <Mini label="قابل دریافت (با معوق)" value={formatAmount(B(d.toPay))} tone={B(d.toPay) > 0n ? "amber" : "green"} />
+            <Mini label="قبلاً دریافت‌شده" value={formatAmount(B(d.paid))} tone="green" />
+            <Mini label="مانده‌ی قابل دریافت (با معوق)" value={formatAmount(B(d.toPay))} tone={B(d.toPay) > 0n ? "amber" : "green"} />
           </div>
           <div className="overflow-x-auto rounded-xl border border-gray-100 dark:border-white/5">
-            <table className="w-full min-w-[640px] text-sm">
+            <table className="w-full min-w-[720px] text-sm">
               <thead className="bg-gray-50 text-[11px] text-gray-500 dark:bg-white/5">
                 <tr>
                   <th className="px-3 py-2 text-right">مشتری</th>
                   <th className="px-3 py-2 text-left">کسر از حقوق</th>
-                  <th className="px-3 py-2 text-left">قسط ما</th>
-                  <th className="px-3 py-2 text-left">رسیده</th>
-                  <th className="px-3 py-2 text-left">معوق قبلی</th>
-                  <th className="px-3 py-2 text-left">قابل دریافت</th>
+                  <th className="px-3 py-2 text-left">قسط این ماه</th>
+                  <th className="px-3 py-2 text-right">وضع قسط این ماه</th>
+                  <th className="px-3 py-2 text-left">معوق ماه‌های قبل</th>
+                  <th className="px-3 py-2 text-left">مانده‌ی قابل دریافت</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-white/5">
-                {d.rows.map((r) => (
-                  <tr key={r.partyId}>
-                    <td className="px-3 py-2">
-                      <p className="font-bold">{r.name}</p>
-                      <p className="text-[10px] text-gray-500">
-                        {r.employeeCode && `پرسنلی ${faNum(r.employeeCode)} · `}
-                        {r.nationalId && `ملی ${faNum(r.nationalId)}`}
-                      </p>
-                    </td>
-                    <td className="px-3 py-2 text-left tabular-nums text-gray-500">{formatAmount(B(r.dueGross))}</td>
-                    <td className="px-3 py-2 text-left tabular-nums">{formatAmount(B(r.due))}</td>
-                    <td className="px-3 py-2 text-left tabular-nums text-emerald-600">{B(r.duePaid) > 0n ? formatAmount(B(r.duePaid)) : "—"}</td>
-                    <td className="px-3 py-2 text-left tabular-nums text-red-600">{B(r.overdue) > 0n ? formatAmount(B(r.overdue)) : "—"}</td>
-                    <td className="px-3 py-2 text-left font-black tabular-nums">{B(r.toPay) > 0n ? formatAmount(B(r.toPay)) : <span className="text-emerald-600">✓</span>}</td>
-                  </tr>
-                ))}
+                {d.rows.map((r) => {
+                  const due = B(r.due);
+                  const got = B(r.duePaid);
+                  return (
+                    <tr key={r.partyId} className="align-top">
+                      <td className="px-3 py-2">
+                        <button onClick={() => onPerson(r.partyId)} className="text-right font-bold text-blue-700 hover:underline dark:text-blue-300">
+                          {r.name}
+                        </button>
+                        <p className="text-[10px] text-gray-500">
+                          {r.parts.map(partText).join(" · ")}
+                          {r.employeeCode && ` · پرسنلی ${faNum(r.employeeCode)}`}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2 text-left tabular-nums text-gray-500">{due > 0n ? formatAmount(B(r.dueGross)) : "—"}</td>
+                      <td className="px-3 py-2 text-left tabular-nums">{due > 0n ? formatAmount(due) : "—"}</td>
+                      <td className="px-3 py-2 text-xs">
+                        {due === 0n ? (
+                          <span className="text-gray-400">قسط این ماه ندارد</span>
+                        ) : got >= due ? (
+                          <>
+                            <Badge tone="green">دریافت شد</Badge>
+                            <span className="mt-0.5 block text-[10px] text-gray-500">{r.parts.map(paidFrom).filter(Boolean).join("، ")}</span>
+                          </>
+                        ) : got > 0n ? (
+                          <>
+                            <Badge tone="amber">بخشی: {formatAmount(got)}</Badge>
+                            <span className="mt-0.5 block text-[10px] text-gray-500">{r.parts.map(paidFrom).filter(Boolean).join("، ")}</span>
+                          </>
+                        ) : (
+                          <Badge>هنوز دریافت نشده</Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-left tabular-nums text-red-600">
+                        {B(r.overdue) > 0n ? (
+                          <>
+                            {formatAmount(B(r.overdue))}
+                            <span className="block text-[10px]">{faNum(r.overdueCount)} قسط</span>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-left font-black tabular-nums">{B(r.toPay) > 0n ? formatAmount(B(r.toPay)) : <span className="text-xs font-bold text-emerald-600">چیزی نمانده</span>}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -763,6 +840,8 @@ function SettleSheet({
   const [tracking, setTracking] = useState("");
   const [note, setNote] = useState("");
   const [why, setWhy] = useState<Record<string, string>>({});
+  /** «کسر نشد»: سازمان برای این نفر چیزی نفرستاده و می‌خواهیم کسری با دلیل ثبت شود */
+  const [missed, setMissed] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -772,7 +851,9 @@ function SettleSheet({
       .then((d) => {
         if (!live) return;
         setList(d);
-        setAmounts(Object.fromEntries(d.rows.map((r) => [r.partyId, B(r.toPay) > 0n ? r.toPay : ""])));
+        // هیچ ردیفی پیش‌فرض پر نیست — فقط کسانی که در فهرست پرداختی سازمان آمده‌اند تیک می‌خورند (بخش ۹.۶)
+        setAmounts({});
+        setMissed({});
         setMatch(null);
       })
       .catch((e) => live && setError(e.message));
@@ -808,6 +889,8 @@ function SettleSheet({
   const extra = (match?.perParty ?? []).filter((p) => !list?.rows.some((r) => r.partyId === p.partyId));
   const total = Object.values(amounts).reduce((s, v) => s + B(v || "0"), 0n);
   const expected = B(list?.toPay ?? "0");
+  // قابل دریافتِ همان‌هایی که تیک خورده‌اند — مقایسه با مبلغ ثبت‌شده
+  const picked = (list?.rows ?? []).filter((r) => B(amounts[r.partyId] || "0") > 0n).reduce((x, r) => x + B(r.toPay), 0n);
   async function save() {
     setBusy(true);
     setError(null);
@@ -824,7 +907,10 @@ function SettleSheet({
           rows: Object.entries(amounts)
             .filter(([, v]) => B(v || "0") > 0n)
             .map(([partyId, amount]) => ({ partyId, amount })),
-          gaps: Object.entries(why).map(([partyId, reason]) => ({ partyId, reason })),
+          // کسری فقط برای «کسر نشد»ها و مبلغ کمتر از قابل دریافت — بقیه در این دریافت نیستند
+          gaps: (list?.rows ?? [])
+            .filter((r) => missed[r.partyId] || (B(amounts[r.partyId] || "0") > 0n && B(amounts[r.partyId] || "0") < B(r.toPay)))
+            .map((r) => ({ partyId: r.partyId, reason: why[r.partyId] ?? "UNKNOWN" })),
         },
       });
       onDone();
@@ -847,11 +933,12 @@ function SettleSheet({
           <button onClick={save} disabled={busy || total <= 0n || !treasuryId} className={btn.primary}>
             {busy ? "در حال ثبت…" : `ثبت دریافت ${formatAmount(total)} تومان`}
           </button>
-          {total !== expected && list && (
-            <span className={`text-xs font-bold ${total > expected ? "text-blue-600" : "text-amber-600"}`}>
-              {total > expected ? `${formatAmount(total - expected)} بیشتر از قابل دریافت (روی قسط‌های بعدی می‌نشیند)` : `${formatAmount(expected - total)} کمتر از قابل دریافت`}
+          {total > 0n && list && total !== picked && (
+            <span className={`text-xs font-bold ${total > picked ? "text-blue-600" : "text-amber-600"}`}>
+              {total > picked ? `${formatAmount(total - picked)} بیشتر از قابل دریافتِ تیک‌خورده‌ها (روی قسط‌های بعدی می‌نشیند)` : `${formatAmount(picked - total)} کمتر از قابل دریافتِ تیک‌خورده‌ها`}
             </span>
           )}
+          {total === 0n && <span className="text-xs text-gray-500">هنوز کسی تیک نخورده</span>}
         </div>
       }
     >
@@ -941,10 +1028,39 @@ function SettleSheet({
         {!list ? (
           <p className="text-xs text-gray-400">…</p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-gray-100 dark:border-white/5">
-            <table className="w-full min-w-[560px] text-sm">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="min-w-0 flex-1 text-xs font-bold leading-6 text-gray-600 dark:text-gray-300">
+                فقط کسانی را تیک بزنید که در فهرست پرداختی سازمان آمده‌اند؛ مبلغ قابل دریافت خودش می‌نشیند و عوض‌شدنی است. ردیف بی‌تیک در این دریافت نیست و دست نمی‌خورد.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAmounts(Object.fromEntries(list.rows.filter((r) => B(r.toPay) > 0n).map((r) => [r.partyId, r.toPay])));
+                  setMissed({});
+                }}
+                className={btn.small}
+              >
+                همه طبق فهرست ({faNum(list.rows.filter((r) => B(r.toPay) > 0n).length)} نفر)
+              </button>
+              {(total > 0n || Object.values(missed).some(Boolean)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAmounts({});
+                    setMissed({});
+                  }}
+                  className={btn.small}
+                >
+                  پاک کردن
+                </button>
+              )}
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-gray-100 dark:border-white/5">
+            <table className="w-full min-w-[640px] text-sm">
               <thead className="bg-gray-50 text-[11px] text-gray-500 dark:bg-white/5">
                 <tr>
+                  <th className="w-10 px-3 py-2" />
                   <th className="px-3 py-2 text-right">مشتری</th>
                   <th className="px-3 py-2 text-left">قابل دریافت</th>
                   {match && <th className="px-3 py-2 text-left">در فایل</th>}
@@ -952,21 +1068,49 @@ function SettleSheet({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-white/5">
-                {[...list.rows.map((r) => ({ partyId: r.partyId, name: r.name, sub: r.employeeCode ? `پرسنلی ${faNum(r.employeeCode)}` : "", toPay: B(r.toPay) })), ...extra.map((p) => ({ partyId: p.partyId, name: match?.rows.find((r) => r.partyId === p.partyId)?.name ?? "", sub: "قسط این ماه ندارد", toPay: 0n }))].map((r) => {
+                {[
+                  ...list.rows.map((r) => ({
+                    partyId: r.partyId,
+                    name: r.name,
+                    sub: [r.parts.map((p) => `قسط ${faNum(p.seq)} از ${faNum(p.months)}${B(p.paid) >= B(p.amount) ? " (دریافت شده)" : ""}`).join(" · "), B(r.overdue) > 0n ? `معوق ${faNum(r.overdueCount)} قسط` : "", r.employeeCode ? `پرسنلی ${faNum(r.employeeCode)}` : ""].filter(Boolean).join(" · "),
+                    toPay: B(r.toPay),
+                  })),
+                  ...extra.map((p) => ({ partyId: p.partyId, name: match?.rows.find((r) => r.partyId === p.partyId)?.name ?? "", sub: "قسط این ماه ندارد (پیش‌پرداخت)", toPay: 0n })),
+                ].map((r) => {
                   const inFile = match?.perParty.find((p) => p.partyId === r.partyId);
                   const v = B(amounts[r.partyId] || "0");
-                  const diff = v !== r.toPay;
-                  const short = !org.selfPay && r.toPay > 0n && v < r.toPay;
+                  const on = v > 0n;
+                  const off = !!missed[r.partyId];
+                  const short = !org.selfPay && r.toPay > 0n && ((on && v < r.toPay) || off);
                   return (
-                    <tr key={r.partyId}>
+                    <tr key={r.partyId} className={on ? "bg-emerald-50/50 dark:bg-emerald-500/5" : off ? "bg-amber-50/50 dark:bg-amber-500/5" : ""}>
+                      <td className="px-3 py-2">
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          disabled={r.toPay <= 0n && !on}
+                          onChange={(e) => {
+                            setAmounts((a) => ({ ...a, [r.partyId]: e.target.checked ? r.toPay.toString() : "" }));
+                            if (e.target.checked) setMissed((m) => ({ ...m, [r.partyId]: false }));
+                          }}
+                          className="h-4 w-4 accent-emerald-600"
+                          aria-label={`${r.name} پرداخت شد`}
+                        />
+                      </td>
                       <td className="px-3 py-2">
                         <p className="font-bold">{r.name}</p>
                         {r.sub && <p className="text-[10px] text-gray-500">{r.sub}</p>}
+                        {!org.selfPay && r.toPay > 0n && !on && (
+                          <label className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                            <input type="checkbox" checked={off} onChange={(e) => setMissed((m) => ({ ...m, [r.partyId]: e.target.checked }))} className="h-3.5 w-3.5 accent-amber-600" />
+                            در فهرست سازمان هست ولی کسر نشد
+                          </label>
+                        )}
                         {short && (
                           <select
                             value={why[r.partyId] ?? "UNKNOWN"}
                             onChange={(e) => setWhy((w) => ({ ...w, [r.partyId]: e.target.value }))}
-                            className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+                            className="mt-1 block rounded-lg border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
                             aria-label={`دلیل کسری ${r.name}`}
                           >
                             {Object.entries(GAP_REASONS).map(([k, l]) => (
@@ -977,16 +1121,20 @@ function SettleSheet({
                           </select>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-left tabular-nums text-gray-500">{formatAmount(r.toPay)}</td>
+                      <td className="px-3 py-2 text-left tabular-nums text-gray-500">{r.toPay > 0n ? formatAmount(r.toPay) : <span className="text-[11px] text-emerald-600">چیزی نمانده</span>}</td>
                       {match && <td className="px-3 py-2 text-left tabular-nums text-gray-500">{inFile ? formatAmount(net(B(inFile.amount))) : "—"}</td>}
                       <td className="px-3 py-1.5 text-left">
                         <input
                           value={amounts[r.partyId] ? formatAmount(B(amounts[r.partyId])) : ""}
-                          onChange={(e) => setAmounts((a) => ({ ...a, [r.partyId]: parseAmountInput(e.target.value) }))}
+                          onChange={(e) => {
+                            setAmounts((a) => ({ ...a, [r.partyId]: parseAmountInput(e.target.value) }));
+                            setMissed((m) => ({ ...m, [r.partyId]: false }));
+                          }}
                           inputMode="numeric"
-                          placeholder="۰"
-                          className={`w-36 rounded-lg border px-2 py-1.5 text-left text-sm font-bold tabular-nums outline-none focus:border-blue-400 dark:bg-white/5 ${diff ? "border-amber-300 bg-amber-50 dark:border-amber-500/30" : "border-gray-200 dark:border-white/10"}`}
+                          placeholder="—"
+                          className={`w-36 rounded-lg border px-2 py-1.5 text-left text-sm font-bold tabular-nums outline-none focus:border-blue-400 dark:bg-white/5 ${on && v !== r.toPay ? "border-amber-300 bg-amber-50 dark:border-amber-500/30" : "border-gray-200 dark:border-white/10"}`}
                           dir="ltr"
+                          aria-label={`مبلغ دریافت ${r.name}`}
                         />
                       </td>
                     </tr>
@@ -995,13 +1143,15 @@ function SettleSheet({
               </tbody>
               <tfoot className="bg-gray-50 font-black dark:bg-white/5">
                 <tr>
-                  <td className="px-3 py-2">جمع</td>
+                  <td />
+                  <td className="px-3 py-2">جمع {faNum(Object.values(amounts).filter((x) => B(x || "0") > 0n).length)} نفر</td>
                   <td className="px-3 py-2 text-left tabular-nums">{formatAmount(expected)}</td>
                   {match && <td className="px-3 py-2 text-left tabular-nums">{formatAmount(net(B(match.total)))}</td>}
                   <td className="px-3 py-2 text-left tabular-nums text-emerald-600">{formatAmount(total)}</td>
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
         )}
         <Field label="یادداشت">

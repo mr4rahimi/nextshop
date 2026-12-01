@@ -50,7 +50,11 @@ export default function OrgHub() {
         help="accountingOrgInstallments"
         desc="فروش قسطی به کارمندان سازمان‌های طرف قرارداد؛ سازمان ماه‌به‌ماه قسط همه را یک‌جا می‌پردازد."
         actions={
-          d?.can.manage && (
+          <>
+            <Link href="/admin/accounting/installment-orgs/people" className={btn.primary}>
+              <Users className="h-4 w-4" aria-hidden /> اقساط اشخاص
+            </Link>
+            {d?.can.manage && (
             <>
               <button onClick={() => setLetterSettings(true)} className={btn.soft}>
                 <FileText className="h-4 w-4" aria-hidden /> تنظیمات نامه
@@ -58,11 +62,12 @@ export default function OrgHub() {
               <Link href="/admin/accounting/installment-orgs/legacy" className={btn.soft}>
                 <History className="h-4 w-4" aria-hidden /> انتقال از وب حساب
               </Link>
-              <button onClick={() => setForm(true)} className={btn.primary}>
+              <button onClick={() => setForm(true)} className={btn.soft}>
                 <Plus className="h-4 w-4" aria-hidden /> سازمان تازه
               </button>
             </>
-          )
+            )}
+          </>
         }
       />
       <ErrorText>{error}</ErrorText>

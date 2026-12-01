@@ -69,7 +69,7 @@ export interface TicketInput {
     /** شماره‌ی پیگیری یا چهار رقم آخر کارت */
     transferRef?: string | null;
     /** اقساط سازمانی (docs/plans/org-installments.md): سهم اقساطی و سازمان */
-    org?: { orgId: string; amount: bigint; months?: number | null; employeeCode?: string | null; letterNo?: string | null } | null;
+    org?: { orgId: string; amount: bigint; months?: number | null; employeeCode?: string | null; letterNo?: string | null; pending?: boolean } | null;
   };
   tendered?: bigint | null;
   overrideCredit?: boolean;
@@ -301,7 +301,7 @@ export async function createTicket(tx: Tx, input: TicketInput, perms: TicketPerm
   if (o < 0n) throw new AccError("مبلغ اقساطی منفی نمی‌شود");
   if (o > 0n && (net <= 0n || !saleLines.length)) throw new AccError("اقساط سازمانی فقط برای خرید است");
   if (o > 0n && walkIn) throw new AccError("برای خرید اقساطی مشتری (کارمند معرفی‌شده) را انتخاب کنید");
-  const orgPrep = o > 0n ? await prepareOrgSale(tx, party.id, { orgId: input.pay.org!.orgId, amount: o, months: input.pay.org!.months ?? null, employeeCode: input.pay.org!.employeeCode, letterNo: input.pay.org!.letterNo }, date) : null;
+  const orgPrep = o > 0n ? await prepareOrgSale(tx, party.id, { orgId: input.pay.org!.orgId, amount: o, months: input.pay.org!.months ?? null, employeeCode: input.pay.org!.employeeCode, letterNo: input.pay.org!.letterNo, pending: !!input.pay.org!.pending }, date) : null;
   if (x > 0n && net <= 0n) throw new AccError("کارت به کارت فقط برای دریافت از مشتری است؛ پس دادن را نقد یا به کارت بزنید");
   const u = net > 0n ? clubSpend : 0n;
   if (clubSpend > 0n && net <= 0n) throw new AccError("با کارت اشتراک فقط مبلغ قابل پرداخت را می‌شود داد");

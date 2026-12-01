@@ -502,7 +502,7 @@ export default function PosRegister({ terminalId }: { terminalId: string }) {
           transfer: p.transfer.toString(),
           transferTreasuryId: p.transferTreasuryId,
           transferRef: p.transferRef,
-          org: p.org ? { orgId: p.org.orgId, amount: p.org.amount.toString(), months: p.org.months, employeeCode: p.org.employeeCode, letterNo: p.org.letterNo } : null,
+          org: p.org ? { orgId: p.org.orgId, amount: p.org.amount.toString(), months: p.org.months, employeeCode: p.org.employeeCode, letterNo: p.org.letterNo, pending: !!p.org.pending } : null,
         }, clubSpend: p.club.toString(), tendered: p.tendered?.toString() ?? null, overrideCredit: override, discountApproval: approval },
       });
       const t = r.ticket;

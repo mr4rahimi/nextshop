@@ -121,6 +121,7 @@ const TOPIC_PAGES: Record<string, string> = {
   accountingCustomers: "/admin/accounting/reports/customers",
   accountingGiftCards: "/admin/accounting/gift-cards",
   accountingOrgInstallments: "/admin/accounting/installment-orgs",
+  accountingOrgPeople: "/admin/accounting/installment-orgs/people",
   accountingMoadian: "/admin/accounting/moadian",
   accountingMovers: "/admin/accounting/reports/movers",
   accountingAdjustments: "/admin/accounting/inventory/adjustments",

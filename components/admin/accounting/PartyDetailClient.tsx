@@ -16,6 +16,7 @@ import { formatJalali } from "@/lib/club/jalali";
 import { invoiceTitle, StatusBadge, type InvoiceRow } from "./invoices/InvoicesList";
 import Attachments from "./Attachments";
 import PartyMerge from "./PartyMerge";
+import PersonInstallments from "./org-installments/PersonInstallments";
 import { useRouter, useSearchParams } from "next/navigation";
 
 export interface PartySummary {
@@ -190,6 +191,21 @@ export default function PartyDetailClient({ id }: { id: string }) {
         </div>
         {mode === "detail" ? <StatementView data={data.statement} kind="party" /> : <SummaryView s={data.summary} />}
       </section>
+
+      {(p.isCustomer || p.personType === "LEGAL") && (
+        <section>
+          <SectionTitle
+            title="اقساط"
+            help="accountingOrgPeople"
+            actions={
+              <Link href="/admin/accounting/installment-orgs/people" className={btn.small}>
+                همه‌ی اقساط اشخاص
+              </Link>
+            }
+          />
+          <PersonInstallments partyId={id} embedded onChanged={load} />
+        </section>
+      )}
 
       {invoices && invoices.length > 0 && (
         <section>

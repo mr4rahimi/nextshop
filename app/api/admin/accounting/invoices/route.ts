@@ -43,8 +43,28 @@ export async function GET(req: Request) {
       to,
       take: Math.min(Number(url.searchParams.get("take")) || 100, 300),
     });
+    // فاکتورهای اقساطی (آیکن سبز کنار مبلغ، مثل وب حساب) — اقساط سازمانی (مستقیم یا از رسید صندوق) و اقساط فاکتور
+    const inst: Record<string, { kind: "org" | "plan"; contractId?: string; org?: string; color?: string | null; pending?: boolean }> = {};
+    if (side === "sales" && data.items.length) {
+      const ids = data.items.map((i) => i.id);
+      const [direct, tickets, plans] = await Promise.all([
+        prisma.accOrgContract.findMany({ where: { invoiceId: { in: ids }, status: { not: "VOID" } }, select: { id: true, invoiceId: true, planPending: true, org: { select: { name: true, color: true } } } }),
+        prisma.accPosTicket.findMany({ where: { saleInvoiceId: { in: ids } }, select: { id: true, saleInvoiceId: true } }),
+        prisma.accInstallmentPlan.findMany({ where: { invoiceId: { in: ids } }, select: { invoiceId: true } }),
+      ]);
+      const viaTicket = tickets.length
+        ? await prisma.accOrgContract.findMany({ where: { posTicketId: { in: tickets.map((t) => t.id) }, status: { not: "VOID" } }, select: { id: true, posTicketId: true, planPending: true, org: { select: { name: true, color: true } } } })
+        : [];
+      const invOfTicket = new Map(tickets.map((t) => [t.id, t.saleInvoiceId]));
+      for (const p of plans) inst[p.invoiceId] = { kind: "plan" };
+      for (const c of viaTicket) {
+        const inv = invOfTicket.get(c.posTicketId!);
+        if (inv) inst[inv] = { kind: "org", contractId: c.id, org: c.org.name, color: c.org.color, pending: c.planPending };
+      }
+      for (const c of direct) inst[c.invoiceId!] = { kind: "org", contractId: c.id, org: c.org.name, color: c.org.color, pending: c.planPending };
+    }
     return NextResponse.json(
-      serialize({ ...data, can: { sales: can(guard.access, "ACC_SALES"), purchase: can(guard.access, "ACC_PURCHASE") } }),
+      serialize({ ...data, inst, can: { sales: can(guard.access, "ACC_SALES"), purchase: can(guard.access, "ACC_PURCHASE") } }),
     );
   } catch (e) {
     return accErrorResponse(e, "[acc-invoices]");

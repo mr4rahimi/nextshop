@@ -17,7 +17,8 @@ import { faNum, formatAmount } from "@/lib/accounting/money";
 import { CHANNEL_LABELS, INVOICE_TYPE_LABELS, type InvoiceTypeKey } from "@/lib/accounting/invoices/calc";
 import { RangeBar, rangeFor, rangeQuery, type Range } from "../Statement";
 import { api, Badge, btn, Card, Chips, Empty, ErrorText, inputCls, Money, PageHeader } from "../ui";
-import { CheckSquare, ClipboardList, Plus, Printer, Users, Undo2, Repeat } from "lucide-react";
+import { CalendarClock, CheckSquare, ClipboardList, Plus, Printer, Users, Undo2, Repeat } from "lucide-react";
+import { ContractSheet } from "../org-installments/shared";
 
 export interface InvoiceRow {
   id: string;
@@ -81,7 +82,8 @@ export default function InvoicesList({ side }: { side: Side }) {
   const [status, setStatus] = useState<string>("");
   const [q, setQ] = useState("");
   const [range, setRange] = useState<Range>(() => rangeFor("year"));
-  const [data, setData] = useState<{ items: InvoiceRow[]; summary: { count: number; total: string }; can: { sales: boolean; purchase: boolean } } | null>(null);
+  const [data, setData] = useState<{ items: InvoiceRow[]; summary: { count: number; total: string }; inst?: Record<string, InstMark>; can: { sales: boolean; purchase: boolean } } | null>(null);
+  const [contract, setContract] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const batchId = sp.get("batch");
   /** فاکتورهای یک فاکتور مکرر (webhesab-parity.md بخش ۳۵) — همان نمای صدور گروهی */
@@ -298,7 +300,10 @@ export default function InvoicesList({ side }: { side: Side }) {
                 </p>
               </div>
               <div className="text-left shrink-0 space-y-1">
-                <Money value={inv.total} className="text-sm" />
+                <span className="inline-flex items-center gap-1.5">
+                  {data.inst?.[inv.id] && <InstIcon m={data.inst[inv.id]} invoiceId={inv.id} onOpen={setContract} />}
+                  <Money value={inv.total} className="text-sm" />
+                </span>
                 <div>
                   <StatusBadge inv={inv} />
                 </div>
@@ -342,7 +347,10 @@ export default function InvoicesList({ side }: { side: Side }) {
                 <td className="px-3 py-2.5 text-xs">{CHANNEL_LABELS[inv.channel]}</td>
                 <td className="px-3 py-2.5 text-xs tabular-nums">{faNum(inv._count.lines)}</td>
                 <td className="px-3 py-2.5 text-left">
-                  <Money value={inv.total} />
+                  <span className="inline-flex items-center gap-1.5">
+                    {data.inst?.[inv.id] && <InstIcon m={data.inst[inv.id]} invoiceId={inv.id} onOpen={setContract} />}
+                    <Money value={inv.total} />
+                  </span>
                 </td>
                 <td className="px-4 py-2.5 text-left">
                   <StatusBadge inv={inv} />
@@ -373,6 +381,31 @@ export default function InvoicesList({ side }: { side: Side }) {
           />
         )}
       </Card>
+      {contract && <ContractSheet id={contract} onClose={() => setContract(null)} onChanged={load} />}
     </div>
+  );
+}
+
+type InstMark = { kind: "org" | "plan"; contractId?: string; org?: string; color?: string | null; pending?: boolean };
+
+/** آیکن سبز فاکتور اقساطی — مثل وب حساب: کلیک ← پنجره‌ی اقساط (دریافت قسط و قسط‌بندی همان‌جا) */
+function InstIcon({ m, invoiceId, onOpen }: { m: InstMark; invoiceId: string; onOpen: (id: string) => void }) {
+  const router = useRouter();
+  const title = m.kind === "org" ? `اقساط ${m.org}${m.pending ? " — منتظر قسط‌بندی" : ""}: دریافت قسط و قسط‌بندی` : "اقساط فاکتور";
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (m.kind === "org" && m.contractId) onOpen(m.contractId);
+        else router.push(`/admin/accounting/invoices/${invoiceId}`);
+      }}
+      className={`inline-flex h-6 w-6 items-center justify-center rounded-full ${m.pending ? "bg-amber-100 text-amber-700 dark:bg-amber-500/15" : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15"} hover:ring-2 hover:ring-emerald-300`}
+    >
+      <CalendarClock className="h-3.5 w-3.5" aria-hidden />
+    </button>
   );
 }

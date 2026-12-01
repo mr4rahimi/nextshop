@@ -277,7 +277,7 @@ export async function legacyPreview(db: Db, contracts: LegacyContract[], o: Lega
     (
       await db.accOrgContract.findMany({
         where: { legacyRef: { in: contracts.map((c) => `webhesab:${c.ref}`) } },
-        select: { legacyRef: true, status: true, items: { select: { _count: { select: { lines: true } } } }, _count: { select: { adjustments: true } } },
+        select: { legacyRef: true, status: true, editedAt: true, items: { select: { _count: { select: { lines: true } } } }, _count: { select: { adjustments: true } } },
       })
     ).map((x) => [x.legacyRef!, x]),
   );
@@ -315,7 +315,7 @@ export async function legacyPreview(db: Db, contracts: LegacyContract[], o: Lega
     const firstOpen = k.items.find((x) => x.open > 0n);
     if (firstOpen && firstOpen.dueDate < cutoff) problems.oldOverdue.push({ ref: c.ref, name: c.name, org: g.name, amount: k.legacyOpen, due: firstOpen.dueDate });
     const ex = existing.get(`webhesab:${c.ref}`);
-    if (ex && (ex.items.some((i) => i._count.lines > 0) || ex._count.adjustments > 0)) problems.locked++;
+    if (ex && (ex.items.some((i) => i._count.lines > 0) || ex._count.adjustments > 0 || ex.editedAt)) problems.locked++;
     const p = parties.get(c.ref);
     if (!c.code) problems.noCode++;
     if (!p && !seenNew.has(c.code || c.name)) {
@@ -414,9 +414,9 @@ export async function legacyApply(tx: Tx, contracts: LegacyContract[], o: Legacy
       activated++;
     }
     const k = computeContract(c, org.selfPay ? 0 : org.commissionBp);
-    // قفل: دریافت در پنل، مرجوعی/انتقال مانده (اصلاحیه، حتی باطل‌شده)، ابطال
+    // قفل: دریافت در پنل، مرجوعی/انتقال مانده (اصلاحیه، حتی باطل‌شده)، ابطال، قسط‌بندی دستی (editedAt)
     const ex = await tx.accOrgContract.findUnique({ where: { legacyRef }, include: { items: { include: { _count: { select: { lines: true } } } }, _count: { select: { adjustments: true } } } });
-    if (ex && (ex.status === "VOID" || ex.items.some((i) => i._count.lines > 0) || ex._count.adjustments > 0 || ex.moneyDocId)) {
+    if (ex && (ex.status === "VOID" || ex.items.some((i) => i._count.lines > 0) || ex._count.adjustments > 0 || ex.moneyDocId || ex.editedAt)) {
       stats.locked++;
       if (ex.status !== "VOID") touchedOrgs.add(ex.orgId);
       continue;
@@ -478,7 +478,7 @@ export async function legacyApply(tx: Tx, contracts: LegacyContract[], o: Legacy
   const fullFile = gone.length <= Math.max(5, Math.floor(stored * 0.05));
   const missing = gone.length;
   for (const g of fullFile ? gone : []) {
-    if (g.items.some((i) => i._count.lines > 0) || g._count.adjustments > 0) continue;
+    if (g.items.some((i) => i._count.lines > 0) || g._count.adjustments > 0 || g.editedAt) continue;
     await tx.accOrgContract.update({ where: { id: g.id }, data: { status: "VOID", voidReason: `در خروجی تازه‌ی وب حساب نیست — ${actor.name}` } });
     touchedOrgs.add(g.orgId);
     stats.voided++;

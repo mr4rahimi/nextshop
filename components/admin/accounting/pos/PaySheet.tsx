@@ -23,7 +23,7 @@ export interface PayResult {
   transferTreasuryId: string | null;
   transferRef: string | null;
   /** اقساط سازمانی (docs/plans/org-installments.md) */
-  org: { orgId: string; amount: bigint; months: number | null; employeeCode: string | null; letterNo: string | null } | null;
+  org: { orgId: string; amount: bigint; months: number | null; employeeCode: string | null; letterNo: string | null; pending?: boolean } | null;
   /** null = باقی نقد (`"rest"`) */
   cash: bigint | null;
   /** از اعتبار کارت اشتراک */
@@ -144,6 +144,8 @@ export default function PaySheet({
   const orgB = canOrg && org ? B(orgAmt) : 0n;
   // قسط متغیر: صندوقدار تعداد را انتخاب می‌کند (پیش‌فرض سازمان)
   const [monthsPick, setMonthsPick] = useState<Record<string, number>>({});
+  /** تعداد قسط را حسابدار بعداً با فهرست سازمان تعیین می‌کند (org-installments.md بخش ۹.۲) */
+  const [orgLater, setOrgLater] = useState(false);
   const orgVariable = !!(org?.monthsMin && org?.monthsMax);
   const orgMonths = org ? monthsPick[org.id] ?? org.months : 0;
   const quoteKey = `${orgId}:${partyId}:${orgB}:${orgMonths}`;
@@ -207,7 +209,7 @@ export default function PaySheet({
       transfer: transferB,
       transferTreasuryId: transferB > 0n ? account : null,
       transferRef: transferB > 0n && ref.trim() ? ref.trim() : null,
-      org: orgB > 0n && org ? { orgId: org.id, amount: orgB, months: orgMonths, employeeCode: empCode.trim() || null, letterNo: letterNo.trim() || null } : null,
+      org: orgB > 0n && org ? { orgId: org.id, amount: orgB, months: orgMonths, employeeCode: empCode.trim() || null, letterNo: letterNo.trim() || null, pending: orgLater } : null,
       cash: credit ? cash : null,
       club: clubB,
       tendered: tenderedB > 0n ? tenderedB : null,
@@ -366,6 +368,10 @@ export default function PaySheet({
                           <MonthsPicker min={org.monthsMin} max={org.monthsMax} value={orgMonths} onChange={(n) => setMonthsPick((m) => ({ ...m, [org.id]: n }))} color={org.color} />
                         </div>
                       )}
+                      <label className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                        <input type="checkbox" checked={orgLater} onChange={(e) => setOrgLater(e.target.checked)} className="h-4 w-4" />
+                        تعداد قسط را حسابدار بعداً تعیین می‌کند (منتظر فهرست سازمان)
+                      </label>
                       <div className="grid grid-cols-2 gap-2">
                         <input value={empCode} onChange={(e) => setEmpCode(e.target.value)} placeholder={`کد پرسنلی${org.requireRef ? "" : " (اختیاری)"}`} className="rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-indigo-500 dark:border-white/10 dark:bg-white/5" />
                         <input value={letterNo} onChange={(e) => setLetterNo(e.target.value)} placeholder="شماره‌ی معرفی‌نامه" className="rounded-xl border border-indigo-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-indigo-500 dark:border-white/10 dark:bg-white/5" />

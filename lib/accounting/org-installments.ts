@@ -253,6 +253,8 @@ export interface OrgSaleInput {
   employeeCode?: string | null;
   letterNo?: string | null;
   note?: string | null;
+  /** تعداد قسط بعداً با فهرست سازمان قطعی می‌شود — «منتظر قسط‌بندی» (بخش ۹.۲) */
+  pending?: boolean;
 }
 
 const cleanRef = (v: string | null | undefined) => (v ? fa2en(v).trim().slice(0, 60) || null : null);
@@ -273,7 +275,7 @@ export async function prepareOrgSale(tx: Tx, partyId: string | null, input: OrgS
     counterPartyId: org.partyId,
     trackingCode: [org.name, employeeCode && `پرسنلی ${employeeCode}`, letterNo && `معرفی‌نامه ${letterNo}`].filter(Boolean).join(" — ").slice(0, 190),
   };
-  return { q, org, item, employeeCode, letterNo };
+  return { q, org, item, employeeCode, letterNo, pending: !!input.pending };
 }
 
 /** بعد از ساخت دریافت: قرارداد و جدول اقساط */
@@ -303,6 +305,7 @@ export async function createContract(
       commission: prep.q.commission,
       net: prep.q.net,
       months: prep.q.months,
+      planPending: prep.pending,
       firstDue: prep.q.schedule[0].dueDate,
       note: ctx.note ?? null,
       createdByName: actor.name,
@@ -372,9 +375,15 @@ export interface SettlementInput {
   trackingCode?: string | null;
   note?: string | null;
   fileName?: string | null;
-  /** مبلغ هر مشتری — روی قسط‌های باز همان مشتری (قدیمی‌ترین اول) می‌نشیند */
-  rows: { partyId: string; amount: bigint }[];
-  /** دلیل کسری کسانی که کمتر از قابل دریافت آمده‌اند (بی دلیل = نامشخص) */
+  /**
+   * مبلغ هر مشتری — روی قسط‌های باز همان مشتری (قدیمی‌ترین اول) می‌نشیند.
+   * `installmentId`: اول همین قسط پر می‌شود (ثبت قسط یک نفر از پنجره‌ی قرارداد)، بقیه قدیمی‌ترین اول.
+   */
+  rows: { partyId: string; amount: bigint; installmentId?: string | null }[];
+  /**
+   * کسری: فقط کسانی که در همین دریافت مبلغ کمتر از قابل دریافت دارند، یا صریحاً «کسر نشد» خورده‌اند.
+   * کسی که نه مبلغ دارد نه این‌جا آمده، در این دریافت نیست (ثبت تکی/بخشی فهرست) و کسری نمی‌خورد.
+   */
   gaps?: { partyId: string; reason?: string | null; note?: string | null }[];
 }
 
@@ -409,10 +418,13 @@ export async function createSettlement(tx: Tx, input: SettlementInput, actor: Ac
   const lines: { installmentId: string; amount: bigint }[] = [];
   for (const r of rows) {
     let left = r.amount;
-    const mine = items.filter((i) => i.contract.partyId === r.partyId && i.paid < i.amount);
+    const open = items.filter((i) => i.contract.partyId === r.partyId && i.paid < i.amount);
+    if (r.installmentId && !open.some((i) => i.id === r.installmentId)) throw new AccError("این قسط باز نیست یا مال این مشتری در این سازمان نیست", 409);
+    // قسط انتخاب‌شده اول، بقیه قدیمی‌ترین اول
+    const mine = r.installmentId ? [...open.filter((i) => i.id === r.installmentId), ...open.filter((i) => i.id !== r.installmentId)] : open;
     const name = items.find((i) => i.contract.partyId === r.partyId)?.contract.customerName ?? "مشتری";
-    const open = mine.reduce((s, i) => s + i.amount - i.paid, 0n);
-    if (r.amount > open) throw new AccError(`مبلغ «${name}» (${formatAmount(r.amount)}) از مانده‌ی اقساطش (${formatAmount(open)}) بیشتر است`);
+    const openSum = mine.reduce((s, i) => s + i.amount - i.paid, 0n);
+    if (r.amount > openSum) throw new AccError(`مبلغ «${name}» (${formatAmount(r.amount)}) از مانده‌ی اقساطش (${formatAmount(openSum)}) بیشتر است`);
     for (const i of mine) {
       if (left <= 0n) break;
       const put = i.amount - i.paid < left ? i.amount - i.paid : left;
@@ -445,8 +457,11 @@ export async function createSettlement(tx: Tx, input: SettlementInput, actor: Ac
   const number = await nextNumber(tx, GLOBAL_SEQ, "org:settlement", 1);
   const got = new Map(rows.map((r) => [r.partyId, r.amount]));
   const why = new Map((input.gaps ?? []).map((g) => [g.partyId, g]));
+  const targeted = new Set(rows.filter((r) => r.installmentId).map((r) => r.partyId));
+  // کسری فقط برای کسانی که در این دریافت آمده‌اند (مبلغ کمتر) یا صریحاً «کسر نشد» خورده‌اند — بقیه دست نمی‌خورند
   const gaps = (before?.rows ?? [])
-    .filter((r) => r.toPay > 0n && (got.get(r.partyId) ?? 0n) < r.toPay)
+    // دریافت تکی یک قسط (installmentId) کسری خودکار نمی‌سازد — فقط همان قسط پرداخت شده، نه «کل ماه»
+    .filter((r) => r.toPay > 0n && (got.get(r.partyId) ?? 0n) < r.toPay && ((got.has(r.partyId) && !targeted.has(r.partyId)) || why.has(r.partyId)))
     .map((r) => {
       const w = why.get(r.partyId);
       const reason = w?.reason && GAP_REASONS[w.reason] ? w.reason : "UNKNOWN";
@@ -458,7 +473,8 @@ export async function createSettlement(tx: Tx, input: SettlementInput, actor: Ac
       orgId: org.id,
       period: input.period,
       amount: total,
-      expected: before?.toPay ?? 0n,
+      // قابل دریافتِ همین افراد (نه کل ماه) — دریافت تکی یا بخشی، کسری دروغین نشان ندهد
+      expected: (before?.rows ?? []).filter((r) => (got.has(r.partyId) && !targeted.has(r.partyId)) || why.has(r.partyId)).reduce((s, r) => s + r.toPay, 0n) + rows.filter((r) => targeted.has(r.partyId)).reduce((s, r) => s + r.amount, 0n),
       gaps: { create: gaps },
       moneyDocId: doc.id,
       note: input.note?.trim() || null,
@@ -731,6 +747,9 @@ export async function orgDetail(db: Db, orgId: string) {
       invoiceId: c.invoiceId,
       posTicketId: c.posTicketId,
       paid: c.items.reduce((s, i) => s + i.paid, 0n),
+      paidCount: c.items.filter((i) => i.amount > 0n && i.paid >= i.amount).length,
+      lastDue: c.items[c.items.length - 1]?.dueDate ?? null,
+      planPending: c.planPending,
       voidReason: c.voidReason,
       legacyRef: c.legacyRef,
       note: c.note,
@@ -739,16 +758,20 @@ export async function orgDetail(db: Db, orgId: string) {
   };
 }
 
-/** فهرست یک ماه برای خروجی/دریافت: هر مشتری با قسط این ماه، معوق قبلی و مانده‌ی کل */
+/**
+ * فهرست یک ماه برای خروجی/دریافت: هر مشتری با قسط این ماه، معوق قبلی و مانده‌ی کل.
+ * `parts`: قسط‌های همین ماه (کدام خرید، قسط چندم از چند) و اینکه قبلاً از کجا دریافت شده — «دریافت‌شده» نه «تیک خودکار».
+ */
 export async function periodList(db: Db, orgId: string, period: string) {
   const { start, end } = periodRange(period);
   const contracts = await db.accOrgContract.findMany({
     where: { orgId, status: { in: ["ACTIVE", "DONE"] } },
-    include: { items: true },
+    include: { items: { include: { lines: { where: { settlement: { voidedAt: null } }, select: { amount: true, settlement: { select: { number: true, createdAt: true } } } } } } },
   });
-  const by = new Map<string, { partyId: string; name: string; mobile: string | null; nationalId: string | null; employeeCode: string | null; due: bigint; dueGross: bigint; duePaid: bigint; overdue: bigint; remaining: bigint; contracts: number[] }>();
+  type Part = { contractId: string; contract: number; seq: number; months: number; dueDate: Date; amount: bigint; paid: bigint; legacyPaidAt: Date | null; legacyPaid: bigint; receipts: { number: number; date: Date }[]; pending: boolean };
+  const by = new Map<string, { partyId: string; name: string; mobile: string | null; nationalId: string | null; employeeCode: string | null; due: bigint; dueGross: bigint; duePaid: bigint; overdue: bigint; overdueCount: number; remaining: bigint; contracts: number[]; parts: Part[] }>();
   for (const c of contracts) {
-    const r = by.get(c.partyId) ?? { partyId: c.partyId, name: c.customerName, mobile: c.mobile, nationalId: c.nationalId, employeeCode: c.employeeCode, due: 0n, dueGross: 0n, duePaid: 0n, overdue: 0n, remaining: 0n, contracts: [] };
+    const r = by.get(c.partyId) ?? { partyId: c.partyId, name: c.customerName, mobile: c.mobile, nationalId: c.nationalId, employeeCode: c.employeeCode, due: 0n, dueGross: 0n, duePaid: 0n, overdue: 0n, overdueCount: 0, remaining: 0n, contracts: [], parts: [] };
     let touched = false;
     for (const i of c.items) {
       const rest = i.amount - i.paid;
@@ -758,9 +781,23 @@ export async function periodList(db: Db, orgId: string, period: string) {
         // کسر از حقوق کارمند (پیش از پورسانت سازمان) — هم‌نسبت مبلغ خرید به مبلغ قسطی
         r.dueGross += grossOfNet(i.amount, c.commissionBp);
         r.duePaid += i.paid;
+        r.parts.push({
+          contractId: c.id,
+          contract: c.number,
+          seq: i.seq,
+          months: c.items.length,
+          dueDate: i.dueDate,
+          amount: i.amount,
+          paid: i.paid,
+          legacyPaid: i.legacyPaid,
+          legacyPaidAt: i.legacyPaidAt,
+          receipts: i.lines.map((l) => ({ number: l.settlement.number, date: l.settlement.createdAt })),
+          pending: c.planPending,
+        });
         touched = true;
       } else if (i.dueDate < start && rest > 0n) {
         r.overdue += rest;
+        r.overdueCount++;
         touched = true;
       }
     }
@@ -776,6 +813,7 @@ export async function periodList(db: Db, orgId: string, period: string) {
     total: rows.reduce((s, r) => s + r.due, 0n),
     totalGross: rows.reduce((s, r) => s + r.dueGross, 0n),
     toPay: rows.reduce((s, r) => s + r.due - r.duePaid + r.overdue, 0n),
+    paid: rows.reduce((s, r) => s + r.duePaid, 0n),
   };
 }
 
@@ -811,11 +849,22 @@ export async function contractDetail(db: Db, id: string) {
     },
   });
   if (!c) throw new AccError("قرارداد پیدا نشد", 404);
-  const [inv, ticket] = await Promise.all([
+  const newIds = c.adjustments.map((a) => a.newContractId).filter((x): x is string => !!x);
+  const [inv, ticket, targets, from] = await Promise.all([
     c.invoiceId ? db.accInvoice.findUnique({ where: { id: c.invoiceId }, select: { id: true, number: true, date: true } }) : null,
     c.posTicketId ? db.accPosTicket.findUnique({ where: { id: c.posTicketId }, select: { id: true, number: true, saleInvoiceId: true } }) : null,
+    newIds.length ? db.accOrgContract.findMany({ where: { id: { in: newIds } }, select: { id: true, number: true, org: { select: { name: true, selfPay: true } } } }) : [],
+    // این قرارداد از انتقال قرارداد دیگری ساخته شده؟
+    db.accOrgAdjustment.findFirst({ where: { newContractId: c.id, voidedAt: null }, select: { contract: { select: { id: true, number: true, org: { select: { name: true } } } } } }),
   ]);
-  return { ...c, invoice: inv, ticket };
+  const tmap = new Map(targets.map((t) => [t.id, t]));
+  return {
+    ...c,
+    adjustments: c.adjustments.map((a) => ({ ...a, target: a.newContractId ? tmap.get(a.newContractId) ?? null : null })),
+    invoice: inv,
+    ticket,
+    movedFrom: from?.contract ?? null,
+  };
 }
 
 // ───────────────────────── تطبیق فایل اکسل سازمان ─────────────────────────

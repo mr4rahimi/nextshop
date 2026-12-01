@@ -7193,6 +7193,12 @@ model AccOrgContract {
   /// مانده‌ی ناخالص (طلب مشتری) که هنگام انتقال از مشتری به سازمان رفت؛ و سهم سازمان بعد از پورسانت
   legacyOpen    BigInt               @default(0)
   legacyOpenNet BigInt               @default(0)
+  /// تعداد قسط هنوز قطعی نیست (فروش اول ماه، فهرست سازمان بعداً می‌آید) — با «قسط‌بندی» حسابدار پاک می‌شود. org-installments.md بخش ۹
+  planPending   Boolean              @default(false)
+  /// آخرین ویرایش دستی جدول (قسط‌بندی دوباره) — قرارداد را از ورود دوباره‌ی وب حساب قفل می‌کند
+  editedAt      DateTime?
+  /// سابقه‌ی ویرایش‌های دستی جدول، هر خط یکی
+  editLog       String?
   /// مبلغ خرید (سهم اقساطی فاکتور مشتری)
   total         BigInt
   commissionBp  Int

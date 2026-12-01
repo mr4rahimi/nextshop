@@ -13,13 +13,18 @@ export const dynamic = "force-dynamic";
 
 type P = { params: Promise<{ cid: string }> };
 
-/** GET — قرارداد با جدول اقساط و دریافت هر قسط (برای پنجره و چاپ) */
+/** GET — قرارداد با جدول اقساط و دریافت هر قسط (برای پنجره و چاپ)، خزانه‌ها (ثبت دریافت تکی) و سازمان‌ها (انتقال) */
 export async function GET(_req: Request, { params }: P) {
   const g = await orgGuard();
   if (!g.ok) return g.res;
   try {
     const { cid } = await params;
-    return NextResponse.json(serialize({ contract: await contractDetail(prisma, cid), can: g.can }));
+    const [contract, treasuries, orgs] = await Promise.all([
+      contractDetail(prisma, cid),
+      g.can.settle ? prisma.accTreasury.findMany({ where: { isActive: true, kind: { in: ["BANK", "CASH"] } }, orderBy: [{ kind: "asc" }, { code: "asc" }], select: { id: true, name: true, kind: true } }) : [],
+      prisma.accInstallmentOrg.findMany({ orderBy: [{ isActive: "desc" }, { name: "asc" }], select: { id: true, name: true, color: true, selfPay: true, isActive: true, commissionBp: true } }),
+    ]);
+    return NextResponse.json(serialize({ contract, treasuries, orgs, can: g.can }));
   } catch (e) {
     return accErrorResponse(e, "[acc-org-contract]");
   }

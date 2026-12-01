@@ -27,7 +27,7 @@ const commissionOf = (amount: bigint, bp: number) => (amount * BigInt(bp) + 5_00
 export const grossOfNet = (net: bigint, bp: number) => (bp > 0 ? (net * 10_000n + BigInt(10_000 - bp) / 2n) / BigInt(10_000 - bp) : net);
 export const netOfGross = (gross: bigint, bp: number) => gross - commissionOf(gross, bp);
 
-export const ADJ_LABEL: Record<AccOrgAdjustmentKind, string> = { RETURN: "مرجوعی", TRANSFER: "انتقال مانده به مشتری" };
+export const ADJ_LABEL: Record<AccOrgAdjustmentKind, string> = { RETURN: "مرجوعی", TRANSFER: "انتقال مانده" };
 
 /** مانده‌ی باز قرارداد: خالص (طلب از سازمان) و ناخالص (معادلش برای مشتری) */
 export async function contractOpen(tx: Tx, contractId: string) {
@@ -49,6 +49,11 @@ export interface ReduceInput {
   posTicketId?: string | null;
   /** انتقال: جدول اقساط شخصی تازه برای مشتری ساخته شود */
   personalSchedule?: boolean;
+  /**
+   * انتقال به سازمان دیگر (یا وصل کردن اقساط شخصی به سازمان) — org-installments.md بخش ۹.۴.
+   * مانده با همان سررسیدها قرارداد تازه‌ی سازمان مقصد می‌شود، با پورسانت مقصد؛ همه در یک سند و با ابطال اصلاحیه برمی‌گردد.
+   */
+  targetOrgId?: string | null;
 }
 
 export async function reduceContract(tx: Tx, input: ReduceInput, actor: Actor) {
@@ -59,7 +64,14 @@ export async function reduceContract(tx: Tx, input: ReduceInput, actor: Actor) {
   const reason = input.reason.trim();
   if (!reason) throw new AccError("دلیل را بنویسید");
   const selfPay = c.org.selfPay;
-  if (input.kind === "TRANSFER" && selfPay) throw new AccError("این قرارداد از اول اقساط شخصی است؛ طلبش روی خود مشتری است", 409);
+  const target = input.kind === "TRANSFER" && input.targetOrgId ? await tx.accInstallmentOrg.findUnique({ where: { id: input.targetOrgId } }) : null;
+  if (input.kind === "TRANSFER" && input.targetOrgId) {
+    if (!target) throw new AccError("سازمان مقصد پیدا نشد", 404);
+    if (target.id === c.orgId) throw new AccError("سازمان مقصد همان سازمان فعلی است");
+    if (target.selfPay && selfPay) throw new AccError("این قرارداد همین الان اقساط شخصی است");
+    if (target.partyId === c.partyId) throw new AccError("مشتری و سازمان مقصد یکی‌اند");
+  }
+  if (input.kind === "TRANSFER" && selfPay && !target) throw new AccError("این قرارداد از اول اقساط شخصی است؛ طلبش روی خود مشتری است", 409);
 
   let G: bigint;
   let N: bigint;
@@ -101,10 +113,53 @@ export async function reduceContract(tx: Tx, input: ReduceInput, actor: Actor) {
     lines.push({ accountKey: "ORG_INSTALLMENT_FEE", credit: G - N, description: `برگشت پورسانت ${c.org.name} — ${label}` });
   }
 
-  // انتقال: جدول اقساط شخصی تازه (طلب همین الان روی مشتری آمد)
+  // انتقال به سازمان دیگر: قرارداد تازه با همان سررسیدها، پورسانت مقصد؛ طلب مشتری (G) به سازمان مقصد می‌رود
   let newContractId: string | null = null;
-  if (input.kind === "TRANSFER" && input.personalSchedule) {
-    const org = await ensureSelfPayOrg(tx, actor);
+  if (target && !target.selfPay) {
+    const bp = target.commissionBp;
+    const commission = commissionOf(G, bp);
+    const net2 = G - commission;
+    const rows = cuts.map((x) => ({ dueDate: x.dueDate, amount: netOfGross(selfPay ? x.amount : grossOfNet(x.amount, c.commissionBp), bp) }));
+    const sum = rows.reduce((s, r) => s + r.amount, 0n);
+    if (rows.length) rows[rows.length - 1].amount += net2 - sum;
+    const cn = await nextNumber(tx, GLOBAL_SEQ, "org:contract", 1);
+    const nc = await tx.accOrgContract.create({
+      data: {
+        number: cn,
+        orgId: target.id,
+        partyId: c.partyId,
+        customerName: c.customerName,
+        mobile: c.mobile,
+        nationalId: c.nationalId,
+        employeeCode: c.employeeCode,
+        letterNo: c.letterNo,
+        invoiceId: c.invoiceId,
+        total: G,
+        commissionBp: bp,
+        commission,
+        net: net2,
+        months: rows.length,
+        firstDue: rows[0].dueDate,
+        editedAt: new Date(),
+        editLog: `انتقال از قرارداد ${faNum(c.number)} «${c.org.name}» — ${actor.name}`,
+        note: `مانده‌ی قرارداد ${faNum(c.number)} «${c.org.name}» — ${reason}`.slice(0, 500),
+        createdByName: actor.name,
+        items: { create: rows.map((r, i) => ({ seq: i + 1, dueDate: r.dueDate, amount: r.amount })) },
+      },
+    });
+    newContractId = nc.id;
+    const tl = `انتقال اقساط ${c.customerName} از «${c.org.name}» به «${target.name}» — قرارداد ${faNum(cn)}`;
+    lines.push({ accountKey: "AR", partyId: target.partyId, debit: net2, description: tl });
+    if (commission > 0n) {
+      await ensureOrgFeeAccount(tx);
+      lines.push({ accountKey: "ORG_INSTALLMENT_FEE", debit: commission, description: `پورسانت ${target.name} — ${tl}` });
+    }
+    lines.push({ accountKey: "AR", partyId: c.partyId, credit: G, description: tl });
+  }
+
+  // انتقال به خود مشتری: جدول اقساط شخصی تازه (طلب همین الان روی مشتری آمد)
+  if (input.kind === "TRANSFER" && !newContractId && (input.personalSchedule || target?.selfPay)) {
+    const org = target?.selfPay ? target : await ensureSelfPayOrg(tx, actor);
     const rows = cuts.map((x) => ({ dueDate: x.dueDate, amount: grossOfNet(x.amount, c.commissionBp) }));
     const sum = rows.reduce((s, r) => s + r.amount, 0n);
     if (rows.length) rows[rows.length - 1].amount += G - sum;

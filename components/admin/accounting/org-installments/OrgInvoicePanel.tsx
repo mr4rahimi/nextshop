@@ -120,6 +120,7 @@ function SellSheet({ invoiceId, partyId, open, orgs, onClose, onDone }: { invoic
   const org = orgs.find((o) => o.id === orgId);
   const amt = B(amount);
   const [pick, setPick] = useState<Record<string, number>>({});
+  const [later, setLater] = useState(false);
   const months = org ? pick[org.id] ?? org.months : 0;
   const key = `${orgId}:${amt}:${months}`;
   useEffect(() => {
@@ -142,7 +143,7 @@ function SellSheet({ invoiceId, partyId, open, orgs, onClose, onDone }: { invoic
     setBusy(true);
     setError(null);
     try {
-      await api("/api/admin/accounting/installment-orgs/sell", { method: "POST", json: { invoiceId, orgId, amount: amt.toString(), months, employeeCode: emp, letterNo: letter } });
+      await api("/api/admin/accounting/installment-orgs/sell", { method: "POST", json: { invoiceId, orgId, amount: amt.toString(), months, employeeCode: emp, letterNo: letter, pending: later } });
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "ثبت نشد");
@@ -173,6 +174,15 @@ function SellSheet({ invoiceId, partyId, open, orgs, onClose, onDone }: { invoic
           <Field label="تعداد قسط">
             <MonthsPicker min={org.monthsMin} max={org.monthsMax} value={months} onChange={(n) => setPick((p) => ({ ...p, [org.id]: n }))} color={org.color} />
           </Field>
+        )}
+        {org && (
+          <label className="flex items-start gap-2 text-sm font-bold">
+            <input type="checkbox" checked={later} onChange={(e) => setLater(e.target.checked)} className="mt-1 h-4 w-4" />
+            <span>
+              تعداد قسط را بعداً تعیین می‌کنم (با رسیدن فهرست سازمان)
+              <span className="block text-[11px] font-normal text-gray-500">با {faNum(months)} قسط ثبت می‌شود و برچسب «منتظر قسط‌بندی» می‌گیرد؛ در پرونده‌ی شخص «قسط‌بندی» را بزنید.</span>
+            </span>
+          </label>
         )}
         <Field label="مبلغ اقساطی (تومان)" hint="بقیه‌ی فاکتور با دریافت عادی">
           <input value={amount ? formatAmount(B(amount)) : ""} onChange={(e) => setAmount(parseAmountInput(e.target.value))} inputMode="numeric" className={inputCls} />

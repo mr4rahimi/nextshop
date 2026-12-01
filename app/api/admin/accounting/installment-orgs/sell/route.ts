@@ -17,13 +17,13 @@ export async function POST(req: Request) {
   const g = await orgGuard(["ACC_SALES"]);
   if (!g.ok) return g.res;
   try {
-    const b = await readJson<{ invoiceId?: string; orgId?: string; amount?: unknown; months?: unknown; employeeCode?: string; letterNo?: string; date?: string; note?: string }>(req);
+    const b = await readJson<{ invoiceId?: string; orgId?: string; amount?: unknown; months?: unknown; employeeCode?: string; letterNo?: string; date?: string; note?: string; pending?: boolean }>(req);
     const c = await prisma.$transaction(
       (tx) =>
         sellOnInvoice(
           tx,
           b.invoiceId ?? "",
-          { orgId: b.orgId ?? "", amount: toAmount(b.amount, "مبلغ اقساطی"), months: b.months ? Number(b.months) : null, employeeCode: b.employeeCode ?? null, letterNo: b.letterNo ?? null, note: b.note ?? null, date: parseDay(b.date) },
+          { orgId: b.orgId ?? "", amount: toAmount(b.amount, "مبلغ اقساطی"), months: b.months ? Number(b.months) : null, employeeCode: b.employeeCode ?? null, letterNo: b.letterNo ?? null, note: b.note ?? null, date: parseDay(b.date), pending: b.pending === true },
           actorOf(g.access),
         ),
       { timeout: 60_000 },
