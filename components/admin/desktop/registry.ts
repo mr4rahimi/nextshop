@@ -114,6 +114,7 @@ export const DESKTOP_CATEGORIES: DesktopCategory[] = [
       { href: "/admin/accounting/reports/returns", label: "گزارش مرجوعی‌ها", icon: fx("Chart decreasing"), keywords: "گزارش مرجوعی دلیل برگشت نرخ برگشت کالا مدل" },
       { href: "/admin/accounting/purchases", label: "خرید", icon: fx("Shopping cart"), keywords: "فاکتور خرید" },
       { href: "/admin/accounting/purchases/orders", label: "سفارش خرید", icon: fx("Clipboard"), keywords: "سفارش خرید پیشنهاد خرید دریافت کالا" },
+      { href: "/admin/accounting/smart", label: "ثبت هوشمند", icon: fx("Crystal ball"), keywords: "ثبت هوشمند هوش مصنوعی عکس فاکتور آپلود فاکتور خرید تشخیص خودکار رسید اسکن pdf اکسل تامین کننده" },
       { href: "/admin/accounting/money", label: "دریافت و پرداخت", icon: fx("Currency exchange") },
       { href: "/admin/accounting/money/batch", label: "دریافت گروهی", icon: fx("Ledger"), keywords: "دریافت پرداخت گروهی دسته ای وصول چند مشتری اکسل" },
       { href: "/admin/accounting/cheques", label: "چک‌ها", icon: fx("Fountain pen") },

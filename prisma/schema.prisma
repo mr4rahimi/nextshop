@@ -4224,6 +4224,8 @@ model AccSettings {
   onlineRoundMode       String    @default("nearest")
   /// فروش دستی و صندوق کالای سریال‌دار بی سریال صادر نمی‌شود (webhesab-parity.md بخش ۱۴)
   serialRequired        Boolean   @default(true)
+  /// ثبت هوشمند (docs/plans/smart-entry.md): سیاست تأیید، سقف، هوش مصنوعی — `SmartSettings` در lib/accounting/smart/settings.ts
+  smartEntry            Json?
   updatedAt             DateTime  @updatedAt
 }
 
@@ -4383,6 +4385,7 @@ model AccParty {
   giftCards        AccGiftCard[]
   invoiceTemplates AccInvoiceTemplate[]
   recurringParties AccRecurringParty[]
+  supplierItemMaps AccSupplierItemMap[]
 
   @@index([mobile])
   @@index([name])
@@ -4943,6 +4946,7 @@ model AccItem {
   supplier     AccParty?        @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   priceChanges AccPriceChange[]
   places       AccItemPlace[]
+  supplierMaps AccSupplierItemMap[]
 
   @@unique([modelId, attrKey])
   @@index([title])
@@ -5570,6 +5574,86 @@ model AccVatPayment {
 }
 
 /// صف «تأیید نفر دوم» — webhesab-parity.md بخش ۳۴.۸. اجرا فقط با تأیید کسی جز درخواست‌دهنده
+/// ثبت هوشمند — یک مدرک آپلودشده (فاکتور تأمین‌کننده، فایل سازمان، رسید…) — docs/plans/smart-entry.md.
+/// خروجی هوش مصنوعی فقط پیش‌نویس است؛ ثبت نهایی از سرویس‌های عادی (`saveInvoice` …) می‌گذرد.
+model AccSmartDoc {
+  id              String    @id @default(cuid())
+  number          Int       @unique @default(autoincrement())
+  /// PURCHASE_INVOICE | ORG_PAYMENTS | RECEIPT | PAYMENT | EXPENSE | CHEQUE | BANK_STATEMENT | OTHER — خالی = هنوز تشخیص نشده
+  kind            String?
+  /// نوعی که آپلودکننده گفت؛ خالی = «خودت تشخیص بده»
+  kindHint        String?
+  /// QUEUED | READING | READY | FAILED | AWAITING | POSTED | DISCARDED
+  status          String    @default("QUEUED")
+  title           String
+  /// یادداشت آپلودکننده برای خواننده («کالاهای سفارش آبان»)
+  note            String?
+  /// sha256 فایل اول — مدرک تکراری
+  fileHash        String?
+  /// عکس صفحه‌ها برای مدل: [{path, w, h}] زیر ریشه‌ی فایل‌های حسابداری
+  pages           Json?
+  /// متن لایه‌ی PDF یا جدول اکسل (کمک به مدل؛ ترتیب ممکن است به‌هم‌ریخته باشد)
+  sourceText      String?
+  /// خروجی خام مدل (پس از پارس) — برای سابقه و مقایسه با نسخه‌ی تأییدشده
+  extracted       Json?
+  /// پیش‌نویس قابل ویرایش (`SmartDraft` در lib/accounting/smart/draft.ts)
+  draft           Json?
+  partyId         String?
+  /// شماره‌ی فاکتور/رسید چاپ‌شده روی مدرک
+  docRef          String?
+  docDate         DateTime? @db.Date
+  total           BigInt?
+  aiModel         String?
+  aiCostUsd       Float?
+  aiMs            Int?
+  error           String?
+  readAt          DateTime?
+  /// سند نهایی: AccInvoice | AccMoneyDoc | …
+  resultType      String?
+  resultId        String?
+  submittedById   String?
+  submittedByName String?
+  submittedAt     DateTime?
+  approvedById    String?
+  approvedByName  String?
+  approvedAt      DateTime?
+  /// دلیل برگشت مدیر یا کنار گذاشتن
+  rejectNote      String?
+  /// [{at, by, action, detail}]
+  log             Json?
+  createdById     String?
+  createdByName   String
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([fileHash])
+  @@index([partyId, docRef])
+}
+
+/// حافظه‌ی ثبت هوشمند: نام/کد کالا در فاکتور یک تأمین‌کننده ← کالای ما — docs/plans/smart-entry.md تصمیم ۵.
+model AccSupplierItemMap {
+  id        String   @id @default(cuid())
+  partyId   String
+  /// کد کالای تأمین‌کننده یا شرح ردیف، نرمال‌شده (`supplierKey`)
+  key       String
+  /// شرح ردیف آن‌طور که آخرین بار چاپ شده بود
+  label     String
+  itemId    String
+  /// هر واحد فاکتور تأمین‌کننده چند واحد پایه‌ی کالای ماست (کارتن ۱۲تایی = ۱۲)
+  factor    Int      @default(1)
+  /// آخرین فی تأمین‌کننده برای یک واحد پایه (تومان)
+  lastPrice BigInt?
+  hits      Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  party     AccParty @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  item      AccItem  @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([partyId, key])
+  @@index([itemId])
+}
+
 model AccApproval {
   id              String    @id @default(cuid())
   number          Int       @unique @default(autoincrement())

@@ -15,6 +15,7 @@ import { dayValue } from "@/lib/accounting/dates";
 import { faNum } from "@/lib/accounting/money";
 import JalaliDatePicker from "@/components/admin/JalaliDatePicker";
 import { api, Badge, btn, Card, Chips, ErrorText, Field, inputCls, PageHeader, SectionTitle } from "./ui";
+import SmartSettingsCard from "./smart/SmartSettingsCard";
 import { Plus } from "lucide-react";
 import Link from "next/link";
 import AccModePanel from "./AccModePanel";
@@ -290,6 +291,7 @@ export default function AccSettingsClient() {
               </button>
             )}
           </Card>
+          <SmartSettingsCard readOnly={ro} />
           <Card className="p-4 space-y-4 md:col-span-2">
             <SectionTitle title="ثبت خودکار از بخش‌های دیگر" help="accountingAutoPosting" />
             <p className="text-xs text-gray-500 leading-6">

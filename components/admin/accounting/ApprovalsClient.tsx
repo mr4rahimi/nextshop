@@ -84,6 +84,13 @@ export default function ApprovalsClient() {
       .catch((e) => setError(e.message));
   }, [tab]);
   useEffect(load, [load]);
+  // ثبت هوشمند (docs/plans/smart-entry.md): مدرک‌هایی که حسابدار تأیید کرده و منتظر مدیرند
+  const [smart, setSmart] = useState<{ id: string; number: number; title: string; partyName: string | null; total: string | null; submittedByName: string | null }[]>([]);
+  useEffect(() => {
+    api<{ items: typeof smart }>("/api/admin/accounting/smart?status=AWAITING")
+      .then((x) => setSmart(x.items))
+      .catch(() => setSmart([]));
+  }, []);
 
   function show(i: Item) {
     setOpen(i);
@@ -127,6 +134,22 @@ export default function ApprovalsClient() {
           <Link href="/admin/accounting/settings?tab=general" className="text-blue-600 hover:underline">
             تنظیمات حسابداری ← کنترل داخلی
           </Link>
+        </Card>
+      )}
+      {smart.length > 0 && (
+        <Card className="overflow-hidden divide-y divide-gray-100 dark:divide-white/5">
+          <p className="px-4 py-2.5 text-xs font-black text-gray-700 dark:text-gray-200">ثبت هوشمند — منتظر تأیید مدیر ({faNum(smart.length)})</p>
+          {smart.map((x) => (
+            <Link key={x.id} href={`/admin/accounting/smart/${x.id}`} className="flex flex-wrap items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-white/[0.03]">
+              <span className="text-xs text-gray-400 w-10">{faNum(x.number)}</span>
+              <Badge tone="blue">فاکتور خرید</Badge>
+              <span className="flex-1 min-w-[12rem]">
+                <span className="block text-sm text-gray-800 dark:text-gray-100">{x.partyName ?? x.title}</span>
+                <span className="block text-[11px] text-gray-400 mt-0.5">بازبینی: {x.submittedByName}</span>
+              </span>
+              {x.total && <Money value={x.total} />}
+            </Link>
+          ))}
         </Card>
       )}
       <Chips

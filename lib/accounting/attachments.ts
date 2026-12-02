@@ -31,7 +31,9 @@ export type AttachDocType =
   /** همان جدول `AccPurchaseOrder` با kind=SALES (webhesab-parity.md بخش ۳۱) */
   | "AccSalesOrder"
   | "AccCheque"
-  | "AccParty";
+  | "AccParty"
+  /** ثبت هوشمند (docs/plans/smart-entry.md) — فایل اصلی مدرک تا ثبت؛ با ثبت به سند نهایی منتقل می‌شود */
+  | "AccSmartDoc";
 
 /** مجوز دیدن و افزودن پیوست هر نوع سند — همان مجوزهای صفحه‌ی خود سند */
 export const ATTACH_PERMS: Record<AttachDocType, { label: string; view: string[]; edit: string[] }> = {
@@ -45,6 +47,7 @@ export const ATTACH_PERMS: Record<AttachDocType, { label: string; view: string[]
   AccSalesOrder: { label: "سفارش فروش", view: ["ACC_VIEW", "ACC_SALES"], edit: ["ACC_SALES"] },
   AccCheque: { label: "چک", view: ["ACC_VIEW", "ACC_CHEQUE", "ACC_TREASURY"], edit: ["ACC_CHEQUE", "ACC_TREASURY"] },
   AccParty: { label: "شخص", view: ["ACC_VIEW", "ACC_PARTY_MANAGE"], edit: ["ACC_PARTY_MANAGE"] },
+  AccSmartDoc: { label: "ثبت هوشمند", view: ["ACC_SMART", "ACC_APPROVE"], edit: ["ACC_SMART"] },
 };
 
 export const ATTACH_TYPES = Object.keys(ATTACH_PERMS) as AttachDocType[];
@@ -121,7 +124,7 @@ export async function resolveDocs(db: Db, refs: { docType: string; docId: string
   const set = (t: string, id: string, v: DocRef) => out.set(`${t}|${id}`, v);
   const n = (x: number | null | undefined) => (x != null ? ` ${faNum(x)}` : "");
 
-  const [inv, money, vouchers, adjusts, transfers, counts, pos, cheques, parties] = await Promise.all([
+  const [inv, money, vouchers, adjusts, transfers, counts, pos, cheques, parties, smart] = await Promise.all([
     ids("AccInvoice").length ? db.accInvoice.findMany({ where: { id: { in: ids("AccInvoice") } }, select: { id: true, type: true, number: true, date: true, partyName: true } }) : [],
     ids("AccMoneyDoc").length ? db.accMoneyDoc.findMany({ where: { id: { in: ids("AccMoneyDoc") } }, select: { id: true, kind: true, number: true, date: true, party: { select: { name: true } } } }) : [],
     ids("AccVoucher").length ? db.accVoucher.findMany({ where: { id: { in: ids("AccVoucher") } }, select: { id: true, number: true, date: true, description: true } }) : [],
@@ -133,6 +136,7 @@ export async function resolveDocs(db: Db, refs: { docType: string; docId: string
       : [],
     ids("AccCheque").length ? db.accCheque.findMany({ where: { id: { in: ids("AccCheque") } }, select: { id: true, serialNo: true, dueDate: true, party: { select: { name: true } } } }) : [],
     ids("AccParty").length ? db.accParty.findMany({ where: { id: { in: ids("AccParty") } }, select: { id: true, code: true, name: true } }) : [],
+    ids("AccSmartDoc").length ? db.accSmartDoc.findMany({ where: { id: { in: ids("AccSmartDoc") } }, select: { id: true, number: true, title: true, docDate: true, createdAt: true } }) : [],
   ]);
   for (const r of inv) set("AccInvoice", r.id, { label: `${INVOICE_TYPE_LABELS[r.type]}${r.number != null ? n(r.number) : " (پیش‌نویس)"}`, href: `${A}/invoices/${r.id}`, partyName: r.partyName, date: r.date });
   for (const r of money) set("AccMoneyDoc", r.id, { label: `${MONEY[r.kind] ?? r.kind}${n(r.number)}`, href: `${A}/money/${r.id}`, partyName: r.party?.name ?? null, date: r.date });
@@ -145,6 +149,7 @@ export async function resolveDocs(db: Db, refs: { docType: string; docId: string
     else set("AccPurchaseOrder", r.id, { label: `سفارش خرید${n(r.number)}`, href: `${A}/purchases/orders/${r.id}`, partyName: r.party?.name ?? null, date: r.date });
   }
   for (const r of cheques) set("AccCheque", r.id, { label: `چک ${r.serialNo}`, href: `${A}/cheques/${r.id}`, partyName: r.party?.name ?? null, date: r.dueDate });
+  for (const r of smart) set("AccSmartDoc", r.id, { label: `ثبت هوشمند${n(r.number)}`, href: `${A}/smart/${r.id}`, partyName: null, date: r.docDate ?? r.createdAt });
   for (const r of parties) set("AccParty", r.id, { label: `${r.name} (کد ${faNum(r.code)})`, href: `${A}/parties/${r.id}`, partyName: r.name, date: null });
   return out;
 }
