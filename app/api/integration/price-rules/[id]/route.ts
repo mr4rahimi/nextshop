@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { repriceMappings } from "@/lib/integration/core/pricing";
 
 export async function GET(_: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -58,7 +59,10 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       include: { tiers: true },
     });
 
-    return NextResponse.json(rule);
+    // بدون این، ذخیره‌ی قانون فقط خودش را عوض می‌کرد و قیمت‌ها با قانون قبلی
+    // می‌ماندند — docs/integrations/price-sync.md
+    const reprice = await repriceMappings("all", { guard: true, reason: `ویرایش قانون «${rule.name}»` }).catch(() => null);
+    return NextResponse.json({ ...rule, reprice });
   } catch {
     return NextResponse.json({ error: "قانون یافت نشد" }, { status: 404 });
   }
@@ -68,7 +72,8 @@ export async function DELETE(_: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params;
   try {
     await prisma.integPriceRule.delete({ where: { id } });
-    return NextResponse.json({ ok: true });
+    const reprice = await repriceMappings("all", { guard: true, reason: "حذف قانون قیمت" }).catch(() => null);
+    return NextResponse.json({ ok: true, reprice });
   } catch {
     return NextResponse.json({ error: "قانون یافت نشد" }, { status: 404 });
   }

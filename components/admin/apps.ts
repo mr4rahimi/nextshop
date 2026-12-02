@@ -164,6 +164,7 @@ const INTEG_ICONS: Record<IntegSectionKey, { icon: LucideIcon; tone: AppTone }> 
   pricing: { icon: Tags, tone: "lime" },
   bulkPrice: { icon: TrendingUp, tone: "amber" },
   priceRules: { icon: Calculator, tone: "violet" },
+  priceCheck: { icon: Scale, tone: "amber" },
   discounts: { icon: Percent, tone: "red" },
   connections: { icon: Plug, tone: "cyan" },
   baleBot: { icon: Bot, tone: "sky" },

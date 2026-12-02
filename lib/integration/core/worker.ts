@@ -6,7 +6,7 @@ import { writeLog } from "./log";
 import { getAdapter } from "./adapter-registry";
 import { decryptCredentials } from "./crypto";
 import { runAutoMatch } from "./mapping";
-import { resyncPricesFromAccounting, applyDiscountWindowChanges } from "./pricing";
+import { resyncPricesFromAccounting, applyDiscountWindowChanges, pushPlatformPricesJob, syncPurchasePricesFromInternal } from "./pricing";
 
 import { resyncStockFromAccounting } from "./inventory";
 import { fetchAndProcessOrders } from "./orders";
@@ -212,6 +212,20 @@ async function reclaimStaleJobs(): Promise<void> {
   }
 }
 
+// ── بهای خرید از حسابداری داخلی ─────────────────────────────────────
+// فاکتور خرید آخرین بهای کالا را عوض می‌کند؛ هر ۵ دقیقه نگاشت‌هایی که منبع
+// قیمتشان «از حسابداری» است با آن هم‌راست و قیمتشان دوباره ساخته می‌شود.
+// فقط ردیف‌های تغییرکرده؛ جهش بزرگ نگه داشته می‌شود.
+const PURCHASE_SYNC_MS = 5 * 60_000;
+let lastPurchaseSync = 0;
+
+async function syncInternalPurchasePrices(): Promise<void> {
+  if (Date.now() - lastPurchaseSync < PURCHASE_SYNC_MS) return;
+  lastPurchaseSync = Date.now();
+  if ((await getStockSource()) !== "internal") return;
+  await syncPurchasePricesFromInternal();
+}
+
 // اجرای یک چرخه Worker — فراخوانی هر N ثانیه
 export async function runWorkerCycle(maxJobs = 5): Promise<void> {
   // upsert: اگر رکورد تنظیمات وجود نداشت با مقادیر پیش‌فرض ساخته می‌شود
@@ -233,6 +247,9 @@ export async function runWorkerCycle(maxJobs = 5): Promise<void> {
   // تاریخ را نمی‌شناسد و تا وقتی قیمت جدید نفرستیم، تخفیفِ تمام‌شده روی محصول
   // می‌ماند و تخفیفِ زمان‌بندی‌شده هرگز شروع نمی‌شود.
   await applyDiscountWindowChanges().catch((e: unknown) => console.error("[integ] بازه‌ی تخفیف:", e));
+
+  // بهای خرید تازه از فاکتورهای خرید حسابداری داخلی، بدون زدن دکمه
+  await syncInternalPurchasePrices().catch((e: unknown) => console.error("[integ] بهای خرید:", e));
 
   await processPendingInvoices().catch((e: unknown) => console.error("[integ-invoice] چرخه فاکتور ناموفق:", e));
 
@@ -368,6 +385,12 @@ async function dispatchJob(job: IntegJob): Promise<void> {
     }
 
     case "SYNC_PRICE": {
+      // ارسال گروهی چند نگاشت — قیمت همین لحظه از قوانین ساخته می‌شود و
+      // شکست‌ها خودشان دوباره صف می‌شوند (docs/integrations/price-sync.md)
+      if (payload.kind === "MAPPINGS") {
+        await pushPlatformPricesJob(job.id, job.platformCode, payload, credentials, connection);
+        break;
+      }
       if (!adapter.updatePrice) throw new Error(`${job.platformCode} does not support price sync`);
       const res = await adapter.updatePrice(credentials, [{
         platformProductId: payload.platformProductId,

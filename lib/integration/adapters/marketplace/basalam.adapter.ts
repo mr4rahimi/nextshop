@@ -208,7 +208,15 @@ export class BasalamAdapter extends BaseAdapter {
     const headersFor = (token: string): HeadersInit =>
       multipart ? { Authorization: `Bearer ${token}`, Accept: "application/json" } : this.headers(token);
 
-    const res = await fetch(url, { ...init, headers: headersFor(credentials.accessToken) });
+    let res = await fetch(url, { ...init, headers: headersFor(credentials.accessToken) });
+    // «درخواست بیش از حد»: یک بار با مکث کوتاه دوباره. پنجره‌ی باسلام چند دقیقه
+    // است، پس انتظار طولانی‌تر کار صف است (ارسال گروهی قیمت شکست‌ها را با فاصله
+    // دوباره صف می‌کند) — docs/integrations/price-sync.md
+    if (res.status === 429) {
+      const after = Number(res.headers.get("retry-after"));
+      await this.rateLimit(Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 15_000) : 5_000);
+      res = await fetch(url, { ...init, headers: headersFor(credentials.accessToken) });
+    }
     if (res.status !== 401) return res;
 
     if (!(await this.refreshAccessToken(credentials, persistRefresh))) return res;

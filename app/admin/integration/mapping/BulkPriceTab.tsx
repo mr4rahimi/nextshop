@@ -267,14 +267,15 @@ export default function BulkPriceTab({ platforms, onChanged }: { platforms: Plat
   }
 
   async function pushAll(runId: string, ids: string[], title: string) {
-    const p = { label: title, done: 0, total: ids.length, pushed: 0, failed: 0 };
+    const p = { label: title, done: 0, total: ids.length, pushed: 0, failed: 0, queued: 0 };
     setProgress({ ...p });
     for (let i = 0; i < ids.length; i += BATCH) {
       const part = ids.slice(i, i + BATCH);
       try {
-        const r = await api<{ pushed: number; failed: number }>("/api/integration/mapping/bulk-price", { method: "POST", json: { action: "push", runId, ids: part } });
+        const r = await api<{ pushed: number; failed: number; queued?: number }>("/api/integration/mapping/bulk-price", { method: "POST", json: { action: "push", runId, ids: part } });
         p.pushed += r.pushed;
         p.failed += r.failed;
+        p.queued += r.queued ?? 0;
       } catch {
         p.failed += part.length;
       }
@@ -299,7 +300,7 @@ export default function BulkPriceTab({ platforms, onChanged }: { platforms: Plat
       });
       const p = await pushAll(r.runId, r.pushIds, "ارسال قیمت تازه");
       setDone(
-        `قیمت پایه‌ی ${fa(r.count)} نگاشت عوض شد؛ ${fa(p.pushed)} ارسال موفق${p.failed ? `، ${fa(p.failed)} ناموفق (از تاریخچه دوباره بفرستید یا لاگ‌ها را ببینید)` : ""}.`,
+        `قیمت پایه‌ی ${fa(r.count)} نگاشت عوض شد؛ قیمت ${fa(p.pushed)} محصول در سایت عوض شد${p.queued ? ` و ${fa(p.queued)} ارسال به بازارگاه‌ها در صف است (تا چند دقیقه می‌رسد؛ نتیجه در گزارش عملیات)` : ""}${p.failed ? `، ${fa(p.failed)} ناموفق (از تاریخچه دوباره بفرستید)` : ""}.`,
       );
       setRows(null);
       loadRuns();
@@ -320,7 +321,7 @@ export default function BulkPriceTab({ platforms, onChanged }: { platforms: Plat
       const r = await api<{ reverted: number; kept: number; pushIds: string[] }>("/api/integration/mapping/bulk-price", { method: "POST", json: { action: "revert", runId: run.id } });
       const p = await pushAll(run.id, r.pushIds, "ارسال قیمت قبلی");
       setDone(
-        `${fa(r.reverted)} نگاشت به قیمت قبلی برگشت${r.kept ? `؛ ${fa(r.kept)} نگاشت که بعداً قیمتش دستی عوض شده بود دست نخورد` : ""}. ${fa(p.pushed)} ارسال موفق${p.failed ? `، ${fa(p.failed)} ناموفق` : ""}.`,
+        `${fa(r.reverted)} نگاشت به قیمت قبلی برگشت${r.kept ? `؛ ${fa(r.kept)} نگاشت که بعداً قیمتش دستی عوض شده بود دست نخورد` : ""}. سایت ${fa(p.pushed)}${p.queued ? ` · ${fa(p.queued)} ارسال بازارگاه در صف` : ""}${p.failed ? `، ${fa(p.failed)} ناموفق` : ""}.`,
       );
       loadRuns();
       onChanged();
@@ -342,7 +343,7 @@ export default function BulkPriceTab({ platforms, onChanged }: { platforms: Plat
         return;
       }
       const p = await pushAll(run.id, ids, "ارسال دوباره");
-      setDone(`${fa(ids.length)} نگاشت دوباره ارسال شد؛ ${fa(p.pushed)} موفق${p.failed ? `، ${fa(p.failed)} ناموفق` : ""}.`);
+      setDone(`${fa(ids.length)} نگاشت دوباره ارسال شد؛ سایت ${fa(p.pushed)}${p.queued ? ` · ${fa(p.queued)} ارسال بازارگاه در صف` : ""}${p.failed ? `، ${fa(p.failed)} ناموفق` : ""}.`);
       loadRuns();
     } catch (e) {
       setErr((e as Error).message);

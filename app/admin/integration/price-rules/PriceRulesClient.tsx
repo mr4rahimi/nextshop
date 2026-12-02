@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { repriceMessage, REPRICE_FLASH_KEY, type RepriceResultLite } from "@/lib/integration/ui/reprice-message";
 
 interface Rule {
   id: string;
@@ -24,6 +26,34 @@ export default function PriceRulesClient({ initialRules, platformLabels }: Props
   const [toggling, setToggling] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const router = useRouter();
+  // نتیجه‌ی قیمت‌گذاری دوباره بعد از ذخیره/روشن‌خاموش/حذف قانون
+  const [flash, setFlash] = useState<{ text: string; held: number } | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(REPRICE_FLASH_KEY);
+      if (raw) {
+        sessionStorage.removeItem(REPRICE_FLASH_KEY);
+        setFlash(repriceMessage(JSON.parse(raw) as RepriceResultLite | null));
+      }
+    } catch { /* حالت خصوصی */ }
+  }, []);
+
+  async function showReprice(res: Response) {
+    const data = await res.json().catch(() => null) as { reprice?: RepriceResultLite | null } | null;
+    setFlash(repriceMessage(data?.reprice));
+  }
+
+  const banner = flash && (
+    <div className={`rounded-2xl border px-4 py-3 text-xs leading-6 ${flash.held
+      ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+      : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"}`}>
+      {flash.text}
+      {flash.held > 0 && (
+        <Link href="/admin/integration/price-check" className="mr-2 font-bold underline">بررسی در مغایرت قیمت</Link>
+      )}
+    </div>
+  );
 
   async function handleToggle(rule: Rule) {
     setToggling(rule.id);
@@ -35,6 +65,7 @@ export default function PriceRulesClient({ initialRules, platformLabels }: Props
       });
       if (res.ok) {
         setRules((prev) => prev.map((r) => (r.id === rule.id ? { ...r, isActive: !r.isActive } : r)));
+        await showReprice(res);
       }
     } finally {
       setToggling(null);
@@ -48,6 +79,7 @@ export default function PriceRulesClient({ initialRules, platformLabels }: Props
       const res = await fetch(`/api/integration/price-rules/${id}`, { method: "DELETE" });
       if (res.ok) {
         setRules((prev) => prev.filter((r) => r.id !== id));
+        await showReprice(res);
       }
     } finally {
       setDeleting(null);
@@ -56,16 +88,20 @@ export default function PriceRulesClient({ initialRules, platformLabels }: Props
 
   if (rules.length === 0) {
     return (
+      <div className="space-y-3">
+      {banner}
       <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-white/[0.06] p-12 text-center">
         <div className="text-4xl mb-4 opacity-20">⚖</div>
         <p className="text-gray-400 text-sm font-bold">هنوز قانونی تعریف نشده</p>
         <p className="text-gray-400 text-xs mt-2">قانون جدید بسازید</p>
+      </div>
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
+      {banner}
       {rules.map((rule) => (
         <div
           key={rule.id}

@@ -15,7 +15,7 @@
 
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { calculatePrice, loadActiveRules, pickRule, pushPriceForMapping } from "./pricing";
+import { calculatePrice, loadActiveRules, pickRule, repriceMappings } from "./pricing";
 
 export type BulkMode = "PERCENT" | "FIXED";
 
@@ -223,29 +223,33 @@ export async function applyBulk(
   return { runId: run.id, count: items.length, pushIds: enabled.map((m) => m.id) };
 }
 
-/** ارسال قیمت تازه‌ی چند نگاشت (یک دسته از رابط) و ثبت نتیجه روی ردیف‌های همان اجرا */
+/**
+ * ارسال قیمت تازه‌ی چند نگاشت (یک دسته از رابط) و ثبت نتیجه روی ردیف‌های همان اجرا.
+ * سایت همین حالا عوض می‌شود؛ بازارگاه‌ها گروهی از صف می‌روند تا باسلام با
+ * ده‌ها درخواست پشت‌سرهم «درخواست بیش از حد» ندهد — docs/integrations/price-sync.md
+ * کاربر خودش این تغییر را تأیید کرده، پس نگهبان جهش خاموش است.
+ */
 export async function pushRunItems(runId: string, mappingIds: string[]) {
-  const out = { pushed: 0, failed: 0, skipped: 0 };
-  for (const id of mappingIds.slice(0, 25)) {
-    let note: string;
-    let failed = 0;
-    try {
-      const r = await pushPriceForMapping(id);
-      out.pushed += r.pushed;
-      out.failed += r.failed;
-      out.skipped += r.skipped;
-      failed = r.failed;
-      note = r.failed ? `${r.pushed} موفق، ${r.failed} ناموفق` : `${r.pushed} پلتفرم`;
-    } catch (e) {
-      failed = 1;
-      out.failed++;
-      note = e instanceof Error ? e.message.slice(0, 200) : "خطا";
-    }
-    await prisma.integPriceRunItem.updateMany({
-      where: { runId, mappingId: id },
-      data: { pushedAt: new Date(), pushNote: note, pushFailed: failed },
-    });
+  const ids = mappingIds.slice(0, 25);
+  const out = { pushed: 0, failed: 0, skipped: 0, queued: 0 };
+  let note = "";
+  let failed = 0;
+  try {
+    const r = await repriceMappings(ids, { guard: false, reason: "افزایش گروهی قیمت" });
+    const queued = Object.values(r.queued).reduce((a, b) => a + b, 0);
+    out.pushed = r.shopUpdated;
+    out.queued = queued;
+    out.skipped = r.noRule;
+    note = queued ? "سایت به‌روز شد · بازارگاه‌ها در صف ارسال" : "سایت به‌روز شد";
+  } catch (e) {
+    failed = 1;
+    out.failed = ids.length;
+    note = e instanceof Error ? e.message.slice(0, 200) : "خطا";
   }
+  await prisma.integPriceRunItem.updateMany({
+    where: { runId, mappingId: { in: ids } },
+    data: { pushedAt: new Date(), pushNote: note, pushFailed: failed },
+  });
   return out;
 }
 

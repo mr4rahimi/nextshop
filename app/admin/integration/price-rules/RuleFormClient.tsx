@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { REPRICE_FLASH_KEY, type RepriceResultLite } from "@/lib/integration/ui/reprice-message";
 import { useRouter } from "next/navigation";
 
 // لیست پیش‌فرض — در زمان اجرا با پلتفرم‌های دیتابیس جایگزین می‌شود
@@ -190,6 +191,8 @@ export default function RuleFormClient({ mode, initial }: Props) {
       const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
       if (res.ok) {
+        const data = await res.json().catch(() => null) as { reprice?: RepriceResultLite | null } | null;
+        try { sessionStorage.setItem(REPRICE_FLASH_KEY, JSON.stringify(data?.reprice ?? null)); } catch { /* حالت خصوصی */ }
         router.push("/admin/integration/price-rules");
         router.refresh();
       } else {

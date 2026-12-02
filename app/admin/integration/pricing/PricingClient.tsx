@@ -30,6 +30,7 @@ interface PlatformPrice {
   discountPercent: number | null;
   discountSource: "MANAGED" | "PLATFORM" | "NONE" | "UNKNOWN";
   reason: string | null;
+  current: number | null;
 }
 
 const fa = (n: number) => n.toLocaleString("fa-IR");
@@ -131,6 +132,18 @@ function PricePreviewModal({ item, title, onClose }: {
                     )}
                   </div>
 
+                  {r.price != null && (
+                    <p className={`text-[10px] mt-1 ${r.current != null && r.current !== r.price
+                      ? "text-amber-600 dark:text-amber-400 font-bold"
+                      : "text-gray-400"}`}>
+                      {r.current == null
+                        ? "قیمت فعلی روی پلتفرم معلوم نیست"
+                        : r.current === r.price
+                          ? `الان هم همین قیمت روی ${r.platformName} است`
+                          : `الان روی ${r.platformName}: ${fa(r.current)} تومان — هنوز ارسال نشده`}
+                    </p>
+                  )}
+
                   {r.discountPercent != null && (
                     <p className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-1">
                       {fa(r.discountPercent)}٪ تخفیف فعال
@@ -145,8 +158,8 @@ function PricePreviewModal({ item, title, onClose }: {
             </div>
           )}
           <p className="text-[10px] text-gray-400 mt-3 leading-5 px-1">
-            این اعداد فقط محاسبه‌اند و چیزی به بازارگاه ارسال نمی‌شود. قیمتی که مشتری
-            می‌بیند بعد از آخرین «بروزرسانی قیمت» موفق تغییر می‌کند.
+            عدد بزرگ قیمتی است که قانون قیمت می‌سازد؛ زیرش قیمتی است که همین حالا روی
+            پلتفرم است. اگر فرق داشتند، از «مغایرت قیمت» یکسان کنید. این پاپ‌آپ چیزی ارسال نمی‌کند.
           </p>
         </div>
       </div>
@@ -222,12 +235,15 @@ export default function PricingClient({
     setMsg(null);
     try {
       const res = await fetch("/api/integration/pricing/resync", { method: "POST" });
-      const data = await res.json() as { error?: string; alreadyRunning?: boolean; internal?: boolean; updated?: number; pushed?: number; failed?: number };
+      const data = await res.json() as { error?: string; alreadyRunning?: boolean; internal?: boolean; updated?: number; pushed?: number; queued?: number; held?: number };
+      const fa = (n?: number) => (n ?? 0).toLocaleString("fa-IR");
       setMsg(
         !res.ok
           ? data.error ?? "خطا"
           : data.internal
-            ? `${(data.updated ?? 0).toLocaleString("fa-IR")} قیمت خرید از حسابداری به‌روز شد · ${(data.pushed ?? 0).toLocaleString("fa-IR")} ارسال${data.failed ? ` · ${data.failed.toLocaleString("fa-IR")} ناموفق` : ""}`
+            ? data.updated
+              ? `${fa(data.updated)} قیمت خرید از حسابداری به‌روز شد · سایت ${fa(data.pushed)}${data.queued ? ` · ${fa(data.queued)} ارسال بازارگاه در صف` : ""}${data.held ? ` · ${fa(data.held)} جهش نگه داشته شد (مغایرت قیمت)` : ""}`
+              : "بهای خرید تغییری نکرده — برای مقایسه‌ی قیمت‌ها به «مغایرت قیمت» بروید"
             : data.alreadyRunning ? "یک بروزرسانی در حال اجراست" : "دریافت قیمت از حسابان در صف قرار گرفت",
       );
     } finally {

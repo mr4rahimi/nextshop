@@ -2062,6 +2062,9 @@ model IntegSettings {
   profile           String?
   /// تنظیم هر پلتفرم، مثل آدرس پنل فروشندگی: { [code]: { panelUrl } }
   platformPrefs     Json     @default("{}")
+  /// ارسال خودکار قیمتی که بیش از این درصد با قیمت فعلی فرق دارد نگه داشته می‌شود
+  /// تا در «مغایرت قیمت» تأیید شود؛ ۰ = خاموش — docs/integrations/price-sync.md
+  priceJumpPercent  Int      @default(30)
   updatedAt         DateTime @updatedAt
 }
 

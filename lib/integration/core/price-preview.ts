@@ -29,6 +29,12 @@ export interface PlatformPricePreview {
   discountSource: "MANAGED" | "PLATFORM" | "NONE" | "UNKNOWN";
   /** اگر محاسبه ممکن نبود، دلیلش به فارسی */
   reason: string | null;
+  /**
+   * قیمتی که همین حالا روی پلتفرم است (پیش از تخفیف، تومان): سایت از خود
+   * محصول، بازارگاه از کش آخرین دریافت/ارسال موفق. null = نامعلوم.
+   * با `price` فرق داشته باشد یعنی ارسال جا مانده — docs/integrations/price-sync.md
+   */
+  current: number | null;
 }
 
 export interface MappingPricePreview {
@@ -82,7 +88,7 @@ export async function previewPricesForMappings(
   const shopProducts = shopIds.length
     ? await prisma.product.findMany({
         where:  { id: { in: shopIds } },
-        select: { id: true, categoryId: true, brandId: true },
+        select: { id: true, categoryId: true, brandId: true, price: true },
       })
     : [];
   const shopMap = new Map(shopProducts.map((p) => [p.id, p]));
@@ -97,6 +103,18 @@ export async function previewPricesForMappings(
       byPlatform.set(l.platformCode, list);
     }
   }
+  const currentMap = new Map<string, number>();
+  if (byPlatform.size) {
+    const rows = await prisma.integPlatformProduct.findMany({
+      where: { OR: [...byPlatform.entries()].map(([code, ids]) => ({ platformCode: code, platformProductId: { in: ids } })) },
+      select: { platformCode: true, platformProductId: true, price: true, originalPrice: true },
+    });
+    for (const r of rows) {
+      const v = r.originalPrice ?? r.price;
+      if (v != null) currentMap.set(`${r.platformCode}:${r.platformProductId}`, v);
+    }
+  }
+
   const discountMaps = new Map<string, Map<string, ResolvedDiscount>>();
   await Promise.all(
     [...byPlatform.entries()].map(async ([code, externalIds]) => {
@@ -121,6 +139,9 @@ export async function previewPricesForMappings(
         discountPercent: null,
         discountSource:  "NONE",
         reason:          null,
+        current:         link.platformCode === "shop"
+          ? (shopMap.get(link.externalId) ? Number(shopMap.get(link.externalId)!.price) : null)
+          : currentMap.get(`${link.platformCode}:${link.externalId}`) ?? null,
       };
 
       if (m.purchasePrice == null) {

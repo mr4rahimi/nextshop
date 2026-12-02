@@ -423,6 +423,13 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
   const [saving, setSaving]         = useState(false);
   // قیمت از «قیمت آنلاین» حسابداری می‌آید (docs/plans/inventory-items.md بخش ۱۴)
   const [onlinePriced, setOnlinePriced] = useState(false);
+  // قیمت از «قوانین قیمت» یکپارچه‌سازی می‌آید (docs/integrations/price-sync.md)
+  const [rulePriced, setRulePriced] = useState<{ target: number; ruleName: string | null } | null>(null);
+  useEffect(() => {
+    if (!productId) return;
+    fetch(`/api/admin/products/${productId}/price-rule`).then((r) => (r.ok ? r.json() : null))
+      .then((d) => setRulePriced(d?.managed ? { target: d.target, ruleName: d.ruleName } : null)).catch(() => {});
+  }, [productId]);
   /** ست (docs/plans/bundles.md) — قیمت و موجودی از اجزا */
   const [isBundle, setIsBundle] = useState(false);
   useEffect(() => {
@@ -751,6 +758,15 @@ export default function ProductForm({ mode, productId, initialForm }: Props) {
           {onlinePriced && (
             <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-6 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
               قیمت این محصول از «حسابداری ← کالا و انبار ← قیمت آنلاین» ساخته می‌شود و با هر تغییر قیمت فروشگاه دوباره نوشته می‌شود. قیمت دستی را در فرم کالا («قیمت آنلاین دستی») بدهید.
+            </p>
+          )}
+          {rulePriced && (
+            <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold leading-6 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+              قیمت این محصول را قانون قیمت «{rulePriced.ruleName ?? "—"}» از قیمت خرید می‌سازد: {rulePriced.target.toLocaleString("fa-IR")} تومان.
+              قیمت دستی با تغییر بعدی قیمت خرید یا قانون بازنویسی می‌شود؛ برای تغییر ماندگار، قیمت خرید یا قانون را در «یکپارچه‌سازی» عوض کنید.
+              {form.price && Number(form.price) !== rulePriced.target && (
+                <> قیمت فعلی فرم با قانون فرق دارد.</>
+              )}
             </p>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

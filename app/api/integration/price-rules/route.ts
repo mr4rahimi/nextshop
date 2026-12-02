@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { repriceMappings } from "@/lib/integration/core/pricing";
 
 // GET /api/integration/price-rules
 export async function GET() {
@@ -74,5 +75,7 @@ export async function POST(req: NextRequest) {
     include: { tiers: true },
   });
 
-  return NextResponse.json(rule, { status: 201 });
+  // قانون تازه همین حالا روی قیمت‌ها می‌نشیند — docs/integrations/price-sync.md
+  const reprice = await repriceMappings("all", { guard: true, reason: `قانون تازه «${rule.name}»` }).catch(() => null);
+  return NextResponse.json({ ...rule, reprice }, { status: 201 });
 }

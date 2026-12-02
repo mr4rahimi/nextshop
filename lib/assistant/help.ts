@@ -70,6 +70,7 @@ const TOPIC_PAGES: Record<string, string> = {
   integrationOrders: "/admin/integration/orders",
   integrationMessages: "/admin/integration/messages",
   integrationPriceRules: "/admin/integration/price-rules",
+  integrationPriceCheck: "/admin/integration/price-check",
   integrationPricing: "/admin/integration/pricing",
   integrationDiscounts: "/admin/integration/discounts",
   integrationInventory: "/admin/integration/inventory",
