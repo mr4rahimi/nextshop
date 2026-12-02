@@ -13,7 +13,7 @@ import { faNum } from "@/lib/accounting/money";
 import { READY_KINDS, SMART_KIND_LABELS, SMART_STATUS_LABELS, type SmartKind, type SmartStatus } from "@/lib/accounting/smart/draft";
 import { SMART_APPROVAL_LABELS, type SmartApproval } from "@/lib/accounting/smart/settings";
 import { api, Badge, btn, Card, Chips, Empty, ErrorText, inputCls, Money, PageHeader } from "../ui";
-import { isImage, isPdf, isSheet, preparePdf } from "./prepare";
+import { isImage, isPdf, isSheet, prepareImage, preparePdf } from "./prepare";
 
 interface Row {
   id: string;
@@ -101,10 +101,13 @@ export default function SmartInboxClient() {
       const texts: string[] = [];
       for (const f of files) {
         form.append("file", f);
+        // همه‌ی صفحه‌ها به ترتیب از مرورگر: PDF ← عکس هر صفحه، عکس ← کوچک‌شده
         if (isPdf(f)) {
           const p = await preparePdf(f);
-          p.pages.forEach((b, i) => form.append("page", b, `${f.name}-p${i + 1}.jpg`));
+          p.pages.forEach((b) => form.append("page", b, `p${form.getAll("page").length + 1}.jpg`));
           if (p.text) texts.push(p.text);
+        } else if (isImage(f)) {
+          form.append("page", await prepareImage(f), `p${form.getAll("page").length + 1}.jpg`);
         }
       }
       if (texts.length) form.append("text", texts.join("\n\n"));

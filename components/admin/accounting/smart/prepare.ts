@@ -78,6 +78,32 @@ export async function preparePdf(file: File): Promise<Prepared> {
   }
 }
 
+/**
+ * عکس ← JPEG سرپا با ضلع بلند حداکثر ۲۰۰۰. `createImageBitmap` جهت EXIF را خودش اعمال می‌کند. عکسی که مرورگر
+ * باز نمی‌کند (HEIC در کروم) همان فایل اصلی می‌رود و سرور تصمیم می‌گیرد. سرور sharp را لازم ندارد (9dm ندارد).
+ */
+export async function prepareImage(file: File): Promise<Blob> {
+  try {
+    const bmp = await createImageBitmap(file);
+    try {
+      const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bmp.width * scale);
+      canvas.height = Math.round(bmp.height * scale);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return file;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      return await toJpeg(canvas);
+    } finally {
+      bmp.close();
+    }
+  } catch {
+    return file;
+  }
+}
+
 export const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 export const isSheet = (f: File) => /\.(xlsx|csv)$/i.test(f.name);
 export const isImage = (f: File) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif|gif|avif)$/i.test(f.name);

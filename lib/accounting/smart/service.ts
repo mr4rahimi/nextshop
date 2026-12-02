@@ -109,11 +109,9 @@ export async function createSmartDoc(input: UploadInput, actor: Actor): Promise<
     return d;
   }, { timeout: 60_000 });
 
-  // عکس صفحه‌ها: PDF از مرورگر، عکس‌ها خودشان
+  // عکس صفحه‌ها: مرورگر همه را به ترتیب می‌فرستد (PDF ← صفحه‌ها، عکس ← کوچک‌شده)؛ بی آن (API مستقیم) خود عکس‌ها
   const pages: PageRef[] = [];
   const sources = input.pages.length ? input.pages : input.files.filter((f) => isImageName(f.name)).map((f) => f.bytes);
-  // عکسی که کنار PDF آمده هم صفحه است
-  if (input.pages.length) for (const f of input.files) if (isImageName(f.name)) sources.push(f.bytes);
   for (const [i, b] of sources.slice(0, MAX_PAGES).entries()) pages.push(await savePage(doc.id, i, b));
   return prisma.accSmartDoc.update({ where: { id: doc.id }, data: { pages: pages as unknown as Prisma.InputJsonValue } });
 }

@@ -19,7 +19,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     if (!p) throw new AccError("صفحه پیدا نشد", 404);
     const bytes = await readPage(p.path);
     return new NextResponse(new Uint8Array(bytes), {
-      headers: { "Content-Type": "image/jpeg", "Content-Length": String(bytes.length), "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+      headers: { "Content-Type": p.mime ?? "image/jpeg", "Content-Length": String(bytes.length), "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
     });
   } catch (e) {
     return accErrorResponse(e, "[acc-smart-page]");
