@@ -22,6 +22,14 @@ export interface SmartSettings {
   model: string;
   /** اختلاف قیمت با آخرین خرید بیش از این درصد ← هشدار زرد */
   priceAlertPct: number;
+  /** دریافت مدرک از ربات بله (فروشنده فاکتور، مشتری رسید می‌فرستد) */
+  botEnabled: boolean;
+  /** مدرک ربات همیشه تأیید مدیر می‌خواهد (هر سیاستی که بالا انتخاب شده) */
+  botManager: boolean;
+  /** پس از ثبت یا کنار گذاشتن، به فرستنده در ربات خبر داده شود */
+  botNotify: boolean;
+  /** سقف مدرک هر فرستنده در شبانه‌روز (جلوی هرزنامه) */
+  botDailyLimit: number;
 }
 
 export const SMART_APPROVAL_LABELS: Record<SmartApproval, string> = {
@@ -43,6 +51,10 @@ export const DEFAULT_SMART_SETTINGS: SmartSettings = {
   aiEnabled: true,
   model: "claude-sonnet-5-5",
   priceAlertPct: 20,
+  botEnabled: false,
+  botManager: true,
+  botNotify: true,
+  botDailyLimit: 30,
 };
 
 export function normalizeSmartSettings(raw: unknown): SmartSettings {
@@ -53,17 +65,24 @@ export function normalizeSmartSettings(raw: unknown): SmartSettings {
   const threshold = typeof r.threshold === "string" && /^\d{1,15}$/.test(r.threshold) ? r.threshold : DEFAULT_SMART_SETTINGS.threshold;
   const model = typeof r.model === "string" && r.model.trim() ? r.model.trim().slice(0, 80) : DEFAULT_SMART_SETTINGS.model;
   const pct = Number(r.priceAlertPct);
+  const lim = Number(r.botDailyLimit);
+  const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
   return {
     approval,
     threshold,
     aiEnabled: typeof r.aiEnabled === "boolean" ? r.aiEnabled : DEFAULT_SMART_SETTINGS.aiEnabled,
     model,
     priceAlertPct: Number.isInteger(pct) && pct >= 1 && pct <= 500 ? pct : DEFAULT_SMART_SETTINGS.priceAlertPct,
+    botEnabled: bool(r.botEnabled, DEFAULT_SMART_SETTINGS.botEnabled),
+    botManager: bool(r.botManager, DEFAULT_SMART_SETTINGS.botManager),
+    botNotify: bool(r.botNotify, DEFAULT_SMART_SETTINGS.botNotify),
+    botDailyLimit: Number.isInteger(lim) && lim >= 1 && lim <= 500 ? lim : DEFAULT_SMART_SETTINGS.botDailyLimit,
   };
 }
 
-/** آیا ثبت این مبلغ بعد از تأیید حسابدار هنوز تأیید مدیر می‌خواهد؟ */
-export function needsManager(s: SmartSettings, amount: bigint): boolean {
+/** آیا ثبت این مبلغ بعد از تأیید حسابدار هنوز تأیید مدیر می‌خواهد؟ (مدرک ربات با `botManager` همیشه) */
+export function needsManager(s: SmartSettings, amount: bigint, source?: string | null): boolean {
+  if (source === "BALE" && s.botManager) return true;
   if (s.approval === "ACCOUNTANT") return false;
   if (s.approval === "MANAGER") return true;
   return amount > BigInt(s.threshold || "0");

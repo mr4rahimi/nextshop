@@ -5626,12 +5626,24 @@ model AccSmartDoc {
   log             Json?
   createdById     String?
   createdByName   String
+  /// از کجا رسید: PANEL | BALE (ربات) — docs/plans/smart-entry.md «ربات بله»
+  source          String    @default("PANEL")
+  /// فرستنده‌ی ربات: شناسه‌ی چت، موبایل (پس از «ارسال شماره») و نامی که بله داد
+  senderChatId    String?
+  senderPhone     String?
+  senderName      String?
+  /// چند عکسی که با هم (آلبوم) در ربات فرستاده شد یک مدرک‌اند
+  mediaGroup      String?
+  /// PDF از ربات: عکس صفحه‌ها را مرورگر صف ثبت هوشمند می‌سازد، بعد خواندن شروع می‌شود
+  needsPages      Boolean   @default(false)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
   @@index([status, createdAt])
   @@index([fileHash])
   @@index([partyId, docRef])
+  @@index([senderChatId, createdAt])
+  @@index([mediaGroup])
 }
 
 /// حافظه‌ی ثبت هوشمند: نام/کد کالا در فاکتور یک تأمین‌کننده ← کالای ما — docs/plans/smart-entry.md تصمیم ۵.

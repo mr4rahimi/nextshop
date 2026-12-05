@@ -56,6 +56,10 @@ interface Doc {
   approvedAt: string | null;
   resultId: string | null;
   log: { at: string; by: string; action: string; detail?: string }[] | null;
+  source: string;
+  senderPhone: string | null;
+  senderName: string | null;
+  needsPages: boolean;
 }
 type AnyDraft = PurchaseDraft | OrgDraft | ReceiptDraft | ExpenseDraft | StatementDraft;
 type AnyCtx = CheckContext | OrgCheckContext | ReceiptCheckContext | ExpenseCheckContext | StatementCheckContext;
@@ -67,7 +71,9 @@ interface View {
   ctx: AnyCtx | null;
   flags: Flag[];
   result: { id: string; number: number | null; total: string; status: string; kind: "invoice" | "money" | "recon"; label: string; href: string } | null;
-  settings: { approval: SmartApproval; threshold: string; aiEnabled: boolean };
+  links: { label: string; href: string }[];
+  next: { id: string; number: number; status: SmartStatus } | null;
+  settings: { approval: SmartApproval; threshold: string; aiEnabled: boolean; botManager: boolean };
   periods?: { value: string; label: string }[];
   postPermLabel: string | null;
   needsManager: boolean;
@@ -196,7 +202,9 @@ export default function SmartReviewClient({ id }: { id: string }) {
   const red = hasRed(flags);
   const manager = useMemo(() => {
     // همان needsManager سرور، با جمع زنده‌ی فرم — کسی که خودش تأییدکننده است مستقیم ثبت می‌کند
-    if (!v || liveTotal === null || v.can.selfApprove || v.settings.approval === "ACCOUNTANT") return false;
+    if (!v || liveTotal === null || v.can.selfApprove) return false;
+    if (v.doc.source === "BALE" && v.settings.botManager) return true;
+    if (v.settings.approval === "ACCOUNTANT") return false;
     return v.settings.approval === "MANAGER" || liveTotal > big(v.settings.threshold);
   }, [v, liveTotal]);
   const KIND_ACT: Record<string, string> = {
@@ -264,10 +272,28 @@ export default function SmartReviewClient({ id }: { id: string }) {
           </span>
         }
         help="accountingSmart"
-        desc={`${d.title} — آپلود ${d.createdByName}، ${formatJalali(new Date(d.createdAt))}`}
+        desc={
+          d.source === "BALE"
+            ? `${d.title} — از ربات بله: ${[d.senderName, d.senderPhone ?? "شماره نداده"].filter(Boolean).join("، ")}، ${formatJalali(new Date(d.createdAt))}`
+            : `${d.title} — آپلود ${d.createdByName}، ${formatJalali(new Date(d.createdAt))}`
+        }
       />
 
       {notice && <p className="mb-3 text-xs font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-500/10 rounded-xl px-3 py-2">{notice}</p>}
+      {(v.links.length > 0 || (v.next && (d.status === "POSTED" || d.status === "DISCARDED" || d.status === "AWAITING"))) && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          {v.links.map((l) => (
+            <Link key={l.href} href={l.href} className={btn.small}>
+              <ExternalLink className="w-3.5 h-3.5" /> {l.label}
+            </Link>
+          ))}
+          {v.next && (d.status === "POSTED" || d.status === "DISCARDED" || d.status === "AWAITING") && (
+            <Link href={`/admin/accounting/smart/${v.next.id}`} className={`${btn.small} mr-auto`}>
+              مدرک بعدی ({faNum(v.next.number)}، {SMART_STATUS_LABELS[v.next.status]}) ←
+            </Link>
+          )}
+        </div>
+      )}
       {error && <div className="mb-3"><ErrorText>{error}</ErrorText></div>}
       {d.rejectNote && (d.status === "READY" || d.status === "DISCARDED") && (
         <p className="mb-3 text-xs font-bold text-amber-700 bg-amber-50 dark:bg-amber-500/10 rounded-xl px-3 py-2">
@@ -382,7 +408,10 @@ export default function SmartReviewClient({ id }: { id: string }) {
                 {v.result.label}{v.result.kind === "recon" ? "" : ` به مبلغ ${formatAmount(v.result.total)} تومان`} — تأیید {d.approvedByName}
                 {d.approvedAt ? `، ${formatJalali(new Date(d.approvedAt))}` : ""}
               </p>
-              <Link href={v.result.href} className={`${btn.primary} mt-3`}>دیدن {v.result.label}</Link>
+              <div className="flex flex-wrap gap-2 mt-3">
+                <Link href={v.result.href} className={btn.primary}>دیدن {v.result.label}</Link>
+                {v.next && <Link href={`/admin/accounting/smart/${v.next.id}`} className={btn.soft}>مدرک بعدی ←</Link>}
+              </div>
             </Card>
           )}
 
@@ -645,9 +674,12 @@ export default function SmartReviewClient({ id }: { id: string }) {
                     value={d.kind ?? ""}
                     disabled={!!busy}
                     onChange={(e) => {
-                      if (confirm("با عوض کردن نوع، پیش‌نویس از نو ساخته می‌شود. ادامه می‌دهید؟")) void act("kind", { kind: e.target.value });
+                      const k = e.target.value;
+                      const msg = k === "AUTO" ? "نوع مدرک خودکار تشخیص داده و پیش‌نویس از نو ساخته شود؟" : "با عوض کردن نوع، پیش‌نویس از نو ساخته می‌شود. ادامه می‌دهید؟";
+                      if (confirm(msg)) void act("kind", { kind: k });
                     }}
                   >
+                    <option value="AUTO">خودکار تشخیص بده</option>
                     {READY_KINDS.map((k) => <option key={k} value={k}>{SMART_KIND_LABELS[k]}</option>)}
                   </select>
                 </label>

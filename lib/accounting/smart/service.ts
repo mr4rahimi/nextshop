@@ -31,6 +31,9 @@ import {
   type ExpenseCheckContext, type ExpenseDraft, type StatementCheckContext, type StatementDraft,
 } from "./draft-docs";
 import { buildExpenseDraft, expenseContext, postExpense, rematchExpense } from "./expense";
+import { notifyBotSender } from "./bot-notify";
+import { withSenderHint } from "./bot";
+import { chequeHref, orgHref, partyHref, resultHref, RESULT_TYPE_LABELS } from "./links";
 import { buildStatementDraft, postStatement, rematchStatement, statementContext } from "./statement";
 import { isImageName, isPdfName, isSheetName, MAX_PAGES, pageDataUrls, savePage, sha256, sheetText, type PageRef } from "./files";
 import { buildPurchaseDraft, checkContext, learn, matchLines, matchParty, refNote } from "./match";
@@ -71,7 +74,9 @@ function sanitizeFor(kind: string | null, raw: unknown): AnyDraft | null {
 }
 
 /** پیش‌نویس تازه برای یک نوع از خروجی مدل (یا بی آن: خالی، فایل سازمان از خود اکسل) */
-async function buildFor(kind: SmartKind, doc: AccSmartDoc, x: Extracted | null): Promise<AnyDraft | null> {
+async function buildFor(kind: SmartKind, doc: AccSmartDoc, raw: Extracted | null): Promise<AnyDraft | null> {
+  // مدرک ربات: شماره‌ی فرستنده کمک تطبیق طرف حساب
+  const x = withSenderHint(raw, kind, doc.senderPhone);
   if (kind === "PURCHASE_INVOICE") {
     if (!x) return emptyPurchaseDraft();
     const acc = await prisma.accSettings.findUnique({ where: { id: "singleton" }, select: { vatRateBp: true } });
@@ -85,6 +90,32 @@ async function buildFor(kind: SmartKind, doc: AccSmartDoc, x: Extracted | null):
 }
 
 async function contextFor(doc: AccSmartDoc, d: AnyDraft, s: SmartSettings): Promise<{ ctx: AnyContext; flags: Flag[]; total: bigint }> {
+  const out = await contextForKind(doc, d, s);
+  if (doc.source === "BALE") out.flags.push(...(await botFlags(doc, d)));
+  return out;
+}
+
+/**
+ * هشدارهای مدرکی که از بیرون (ربات) رسیده — هیچ‌کدام قرمز نیست، ولی بازبین باید ببیند:
+ * فرستنده‌ی بی‌شماره یا ناشناس، و رسید/چکی که تا پول در حساب دیده نشود فقط یک عکس است.
+ */
+async function botFlags(doc: AccSmartDoc, d: AnyDraft): Promise<Flag[]> {
+  const flags: Flag[] = [];
+  if (!doc.senderPhone) flags.push({ level: "amber", field: "sender", msg: "فرستنده‌ی ربات شماره‌اش را نداده است" });
+  else {
+    const tail = doc.senderPhone.replace(/\D/g, "").slice(-10);
+    const p = await prisma.accParty.findFirst({ where: { mergedIntoId: null, mobile: { endsWith: tail } }, select: { id: true, name: true } });
+    const partyId = "partyId" in d ? d.partyId : null;
+    if (!p) flags.push({ level: "amber", field: "sender", msg: `فرستنده (${doc.senderPhone}) در اشخاص نیست` });
+    else if (partyId && partyId !== p.id) flags.push({ level: "amber", field: "sender", msg: `فرستنده «${p.name}» است ولی مدرک به نام شخص دیگری ثبت می‌شود` });
+  }
+  if (d.kind === "RECEIPT" || d.kind === "CHEQUE") {
+    flags.push({ level: "amber", field: "sender", msg: d.kind === "CHEQUE" ? "عکس چک از بیرون رسیده؛ پیش از تأیید اصل چک را تحویل بگیرید" : "رسید از بیرون رسیده؛ پیش از تأیید نشستن پول در حساب بانک را ببینید" });
+  }
+  return flags;
+}
+
+async function contextForKind(doc: AccSmartDoc, d: AnyDraft, s: SmartSettings): Promise<{ ctx: AnyContext; flags: Flag[]; total: bigint }> {
   if (d.kind === "ORG_PAYMENTS") {
     const ctx = await orgContext(prisma, doc, d);
     return { ctx, flags: checkOrgDraft(d, ctx), total: orgTotal(d) };
@@ -236,7 +267,7 @@ function pump() {
 export async function recoverStuck(): Promise<string[]> {
   const stale = new Date(Date.now() - 5 * 60_000);
   const rows = await prisma.accSmartDoc.findMany({
-    where: { OR: [{ status: "READING", updatedAt: { lt: stale } }, { status: "QUEUED", updatedAt: { lt: new Date(Date.now() - 60_000) } }] },
+    where: { needsPages: false, OR: [{ status: "READING", updatedAt: { lt: stale } }, { status: "QUEUED", updatedAt: { lt: new Date(Date.now() - 60_000) } }] },
     select: { id: true, status: true },
     take: 20,
   });
@@ -364,6 +395,7 @@ export async function smartDocView(id: string, access: StaffAccess) {
   ]);
   const pages = Array.isArray(doc.pages) ? (doc.pages as unknown as PageRef[]) : [];
   const total = checked?.total ?? 0n;
+  const [links, next] = await Promise.all([relatedLinks(doc, draft, result), nextOpenDoc(doc)]);
   const isSubmitter = isOwnRequest(doc, access);
   const post = POST_PERM[(doc.kind ?? "OTHER") as SmartKind];
   return {
@@ -374,10 +406,12 @@ export async function smartDocView(id: string, access: StaffAccess) {
     ctx,
     flags,
     result,
-    settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled },
+    links,
+    next,
+    settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled, botManager: s.botManager },
     periods: doc.kind === "ORG_PAYMENTS" ? recentPeriods() : undefined,
     postPermLabel: post?.label ?? null,
-    needsManager: needsManager(s, total) && !can(access, "ACC_APPROVE"),
+    needsManager: needsManager(s, total, doc.source) && !can(access, "ACC_APPROVE"),
     can: {
       edit: can(access, "ACC_SMART") && (doc.status === "READY" || doc.status === "FAILED"),
       post: !!post && can(access, post.perm),
@@ -387,6 +421,35 @@ export async function smartDocView(id: string, access: StaffAccess) {
       createItem: can(access, "ACC_INVENTORY") || can(access, "ACC_PURCHASE"),
     },
   };
+}
+
+/**
+ * پیوندهای مرتبط کنار مدرک تا کاربر نگردد: سند نهایی، طرف حساب، چک، سازمان، تطبیق باز همان حساب.
+ */
+async function relatedLinks(doc: AccSmartDoc, d: AnyDraft | null, result: Awaited<ReturnType<typeof resultOf>>): Promise<{ label: string; href: string }[]> {
+  const out: { label: string; href: string }[] = [];
+  if (result) out.push({ label: result.label, href: result.href });
+  const partyId = doc.partyId ?? (d && "partyId" in d ? d.partyId : null);
+  if (partyId) {
+    const p = await prisma.accParty.findUnique({ where: { id: partyId }, select: { name: true } });
+    if (p) out.push({ label: `حساب ${p.name}`, href: partyHref(partyId) });
+  }
+  if (doc.resultType === "AccMoneyDoc" && doc.resultId) {
+    const items = await prisma.accMoneyItem.findMany({ where: { moneyDocId: doc.resultId, chequeId: { not: null } }, select: { chequeId: true } });
+    for (const i of items) out.push({ label: "چک", href: chequeHref(i.chequeId!) });
+  }
+  if (d?.kind === "ORG_PAYMENTS" && d.orgId) out.push({ label: `سازمان ${d.orgName ?? ""}`.trim(), href: orgHref(d.orgId) });
+  if (d?.kind === "BANK_STATEMENT" && d.treasuryId && doc.resultType !== "AccBankRecon") {
+    const open = await prisma.accBankRecon.findFirst({ where: { treasuryId: d.treasuryId, status: "OPEN" }, select: { id: true } });
+    if (open) out.push({ label: "تطبیق باز همین حساب", href: `/admin/accounting/treasury/reconcile/${open.id}` });
+  }
+  return out;
+}
+
+/** مدرک بعدیِ آماده‌ی بازبینی (قدیمی‌ترین اول) — تا بعد از ثبت یکی، دیگری یک کلیک فاصله داشته باشد */
+async function nextOpenDoc(doc: AccSmartDoc) {
+  const n = await prisma.accSmartDoc.findFirst({ where: { id: { not: doc.id }, status: { in: ["READY", "AWAITING"] } }, orderBy: { createdAt: "asc" }, select: { id: true, number: true, status: true } });
+  return n ? { id: n.id, number: n.number, status: n.status } : null;
 }
 
 /** سند نهایی برای نمایش: فاکتور خرید یا دریافت (فایل سازمان و رسید) */
@@ -408,8 +471,9 @@ async function resultOf(doc: AccSmartDoc) {
   return null;
 }
 
-export async function listSmartDocs(f: { status?: string | null; q?: string | null; take?: number }) {
+export async function listSmartDocs(f: { status?: string | null; q?: string | null; take?: number; source?: string | null }) {
   const where: Prisma.AccSmartDocWhereInput = {};
+  if (f.source === "BALE") where.source = "BALE";
   if (f.status === "OPEN") where.status = { in: ["QUEUED", "READING", "READY", "FAILED"] };
   else if (f.status && f.status !== "ALL") where.status = f.status;
   const term = f.q?.trim();
@@ -423,20 +487,32 @@ export async function listSmartDocs(f: { status?: string | null; q?: string | nu
         id: true, number: true, kind: true, kindHint: true, status: true, title: true, docRef: true, docDate: true, total: true,
         partyId: true, error: true, createdByName: true, createdAt: true, submittedByName: true, approvedByName: true,
         resultType: true, resultId: true, aiCostUsd: true, pages: true,
+        source: true, senderName: true, senderPhone: true, needsPages: true,
       },
     }),
     prisma.accSmartDoc.groupBy({ by: ["status"], _count: { _all: true } }),
   ]);
+  const botOpen = await prisma.accSmartDoc.count({ where: { source: "BALE", status: { in: ["QUEUED", "READING", "READY", "FAILED", "AWAITING"] } } });
   const partyIds = [...new Set(rows.map((r) => r.partyId).filter((x): x is string => !!x))];
   const parties = partyIds.length ? await prisma.accParty.findMany({ where: { id: { in: partyIds } }, select: { id: true, name: true } }) : [];
   const pn = new Map(parties.map((p) => [p.id, p.name]));
+  // PDF ربات که هنوز صفحه ندارد: آدرس فایل تا مرورگر صف صفحه‌ها را بسازد
+  const pdfIds = rows.filter((r) => r.needsPages).map((r) => r.id);
+  const pdfs = pdfIds.length
+    ? await prisma.accAttachment.findMany({ where: { docType: SMART_DOC_TYPE, docId: { in: pdfIds }, deletedAt: null }, orderBy: { createdAt: "asc" }, select: { id: true, docId: true, fileName: true } })
+    : [];
+  const pdfOf = new Map<string, { url: string; name: string }>();
+  for (const a of pdfs) if (!pdfOf.has(a.docId)) pdfOf.set(a.docId, { url: `/api/admin/accounting/attachments/${a.id}`, name: a.fileName });
   return {
     items: rows.map(({ pages, ...r }) => ({
       ...r,
       partyName: r.partyId ? pn.get(r.partyId) ?? null : null,
       thumb: Array.isArray(pages) && pages.length ? `/api/admin/accounting/smart/${r.id}/page/1` : null,
+      resultHref: r.status === "POSTED" ? resultHref(r.resultType, r.resultId) : null,
+      resultLabel: r.resultType ? RESULT_TYPE_LABELS[r.resultType] ?? null : null,
+      pdf: r.needsPages ? pdfOf.get(r.id) ?? null : null,
     })),
-    counts: Object.fromEntries(counts.map((c) => [c.status, c._count._all])) as Record<string, number>,
+    counts: { ...Object.fromEntries(counts.map((c) => [c.status, c._count._all])), BOT: botOpen } as Record<string, number>,
   };
 }
 
@@ -485,6 +561,22 @@ export async function rematch(id: string, raw: unknown, actor: Actor) {
   return saveSmartDraft(id, d, actor);
 }
 
+/**
+ * «خودت تشخیص بده» در بازبینی: اگر آپلودکننده نوع را گفته بود، مدرک بی آن دوباره خوانده می‌شود؛
+ * وگرنه همان تشخیص مدل (`extracted.kind`) بی هزینه‌ی دوباره به کار می‌رود.
+ */
+export async function autoKind(id: string, actor: Actor): Promise<{ reread: boolean }> {
+  const doc = await findDoc(prisma, id);
+  if (doc.status !== "READY" && doc.status !== "FAILED") throw new AccError("این مدرک دیگر ویرایش نمی‌شود", 409);
+  const x = (doc.extracted ?? null) as unknown as Extracted | null;
+  if (!doc.kindHint && x && isSmartKind(x.kind) && x.kind !== "OTHER") {
+    await changeKind(id, x.kind, actor);
+    return { reread: false };
+  }
+  await transition(prisma, id, ["READY", "FAILED"], { status: "QUEUED", kindHint: null, error: null, log: withLog(doc, actor.name, "تشخیص خودکار نوع — خواندن دوباره") });
+  return { reread: true };
+}
+
 export async function rereadDoc(id: string, actor: Actor) {
   const doc = await findDoc(prisma, id);
   await transition(prisma, id, ["READY", "FAILED"], { status: "QUEUED", error: null, log: withLog(doc, actor.name, "خواندن دوباره") });
@@ -493,6 +585,23 @@ export async function rereadDoc(id: string, actor: Actor) {
 export async function discardDoc(id: string, note: string | null, actor: Actor) {
   const doc = await findDoc(prisma, id);
   await transition(prisma, id, ["READY", "FAILED", "QUEUED"], { status: "DISCARDED", rejectNote: note?.trim().slice(0, 300) || null, log: withLog(doc, actor.name, "کنار گذاشتن", note ?? undefined) });
+  if (doc.source === "BALE") void notifyBotSender(id, "discarded");
+}
+
+/**
+ * PDF رسیده از ربات: مرورگر صف ثبت هوشمند صفحه‌ها را عکس می‌کند و می‌فرستد؛ بعد خواندن شروع می‌شود.
+ * `false` = کس دیگری زودتر فرستاده بود.
+ */
+export async function attachPages(id: string, pages: Buffer[], text: string | null): Promise<boolean> {
+  const doc = await findDoc(prisma, id);
+  if (!doc.needsPages) return false;
+  const refs: PageRef[] = [];
+  for (const [i, b] of pages.slice(0, MAX_PAGES).entries()) refs.push(await savePage(doc.id, i, b));
+  const r = await prisma.accSmartDoc.updateMany({
+    where: { id, needsPages: true },
+    data: { needsPages: false, pages: refs as unknown as Prisma.InputJsonValue, sourceText: text?.normalize("NFKC").trim().slice(0, 60_000) || null },
+  });
+  return r.count === 1;
 }
 
 export async function restoreDoc(id: string, actor: Actor) {
@@ -622,7 +731,7 @@ export async function submitDoc(id: string, raw: unknown, access: StaffAccess, a
   const s = await getSmartSettings();
   const ready = await assertReady(doc, s);
   const total = ready.total;
-  const manager = needsManager(s, total) && !can(access, "ACC_APPROVE");
+  const manager = needsManager(s, total, doc.source) && !can(access, "ACC_APPROVE");
 
   if (manager) {
     // پیش‌اجرا: ایراد ثبت (تاریخ قفل، سال مالی، کالای غیرفعال) همین حالا به حسابدار گفته شود
@@ -659,6 +768,7 @@ export async function submitDoc(id: string, raw: unknown, access: StaffAccess, a
     await tx.accSmartDoc.update({ where: { id }, data: { resultType: r.resultType, resultId: r.resultId, log: withLog(doc, actor.name, "تأیید و ثبت", r.label) } });
     return r;
   }, { timeout: 120_000 });
+  if (doc.source === "BALE") void notifyBotSender(id, "posted");
   return { status: "POSTED" as const, ...res };
 }
 
@@ -678,6 +788,7 @@ export async function approveDoc(id: string, access: StaffAccess, actor: Actor) 
     await tx.accSmartDoc.update({ where: { id }, data: { resultType: r.resultType, resultId: r.resultId, log: withLog(doc, actor.name, "تأیید مدیر و ثبت", r.label) } });
     return r;
   }, { timeout: 120_000 });
+  if (doc.source === "BALE") void notifyBotSender(id, "posted");
   return { status: "POSTED" as const, ...res };
 }
 

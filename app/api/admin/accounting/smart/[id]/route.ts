@@ -6,7 +6,7 @@ import { AccError, accErrorResponse } from "@/lib/accounting/errors";
 import { actorOf, readJson } from "@/lib/accounting/api";
 import { isSmartKind } from "@/lib/accounting/smart/draft";
 import {
-  approveDoc, changeKind, createSupplierFromDraft, discardDoc, enqueueRead, rematch, restoreDoc, rereadDoc, returnDoc,
+  approveDoc, changeKind, createSupplierFromDraft, discardDoc, enqueueRead, rematch, restoreDoc, autoKind, rereadDoc, returnDoc,
   saveSmartDraft, smartDocView, submitDoc,
 } from "@/lib/accounting/smart/service";
 
@@ -86,6 +86,10 @@ export async function POST(req: Request, { params }: Params) {
         await rematch(id, b.draft, actor);
         break;
       case "kind":
+        if (b.kind === "AUTO") {
+          if ((await autoKind(id, actor)).reread) after(() => enqueueRead(id));
+          break;
+        }
         if (!isSmartKind(b.kind)) throw new AccError("نوع مدرک نامعتبر است");
         await changeKind(id, b.kind, actor);
         break;

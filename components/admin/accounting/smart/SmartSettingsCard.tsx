@@ -14,6 +14,7 @@ interface Data {
   settings: SmartSettings;
   models: { value: string; label: string }[];
   aiKey: boolean;
+  bot: { configured: boolean; username: string | null; link: string | null; webhookOk: boolean };
 }
 
 export default function SmartSettingsCard({ readOnly }: { readOnly: boolean }) {
@@ -98,6 +99,52 @@ export default function SmartSettingsCard({ readOnly }: { readOnly: boolean }) {
                 onChange={(e) => setS({ ...s, priceAlertPct: Number(e.target.value.replace(/[۰-۹]/g, (c) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(c))).replace(/\D/g, "")) || 0 })}
               />
             </Field>
+          </div>
+          <div className="rounded-xl border border-gray-100 dark:border-white/10 p-3 space-y-2">
+            <label className="flex items-start gap-2 text-sm font-bold">
+              <input type="checkbox" className="mt-1" checked={s.botEnabled} disabled={readOnly} onChange={(e) => setS({ ...s, botEnabled: e.target.checked })} />
+              <span>
+                دریافت مدرک از ربات بله
+                <span className="block text-[11px] font-normal text-gray-400 leading-5">
+                  فروشنده فاکتور و مشتری رسید واریز یا عکس چک را در ربات بله فروشگاه می‌فرستد؛ مدرک با برچسب «ربات بله» در همین صف می‌آید، نوعش تشخیص داده می‌شود و پس از بازبینی ثبت می‌شود.
+                </span>
+              </span>
+            </label>
+            {s.botEnabled && (
+              <div className="pr-6 space-y-2">
+                <label className="flex items-start gap-2 text-xs">
+                  <input type="checkbox" className="mt-0.5" checked={s.botManager} disabled={readOnly} onChange={(e) => setS({ ...s, botManager: e.target.checked })} />
+                  <span>مدرک ربات همیشه تأیید مدیر بخواهد (پیشنهادی؛ هر کسی می‌تواند به ربات عکس بفرستد)</span>
+                </label>
+                <label className="flex items-start gap-2 text-xs">
+                  <input type="checkbox" className="mt-0.5" checked={s.botNotify} disabled={readOnly} onChange={(e) => setS({ ...s, botNotify: e.target.checked })} />
+                  <span>پس از ثبت یا کنار گذاشتن، به فرستنده در ربات خبر داده شود</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs">
+                  سقف مدرک هر فرستنده در شبانه‌روز
+                  <input
+                    className={`${inputCls} !w-20 !py-1 text-left`}
+                    dir="ltr"
+                    inputMode="numeric"
+                    value={String(s.botDailyLimit)}
+                    disabled={readOnly}
+                    onChange={(e) => setS({ ...s, botDailyLimit: Number(e.target.value.replace(/[۰-۹]/g, (c) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(c))).replace(/\D/g, "")) || 0 })}
+                  />
+                </label>
+                {!d.bot.configured ? (
+                  <p className="text-xs text-amber-700">ربات بله هنوز وصل نشده است. از «یکپارچه‌سازی ← ربات بله» توکن ربات را ثبت کنید.</p>
+                ) : !d.bot.webhookOk ? (
+                  <p className="text-xs text-amber-700">ربات وصل است ولی وب‌هوکش ثبت نشده؛ در «یکپارچه‌سازی ← ربات بله» دکمه‌ی «ثبت وب‌هوک» را بزنید.</p>
+                ) : d.bot.link ? (
+                  <p className="text-xs text-gray-600 dark:text-gray-300">
+                    لینک ارسال مدرک برای فروشنده‌ها و مشتری‌ها:{" "}
+                    <a href={d.bot.link} target="_blank" rel="noreferrer" className="text-blue-600 font-bold" dir="ltr">{d.bot.link}</a>
+                  </p>
+                ) : (
+                  <p className="text-xs text-gray-500">ربات وصل است؛ نام کاربری ربات را در «یکپارچه‌سازی ← ربات بله» بنویسید تا لینک ساخته شود.</p>
+                )}
+              </div>
+            )}
           </div>
           {!readOnly && (
             <div className="flex items-center gap-3">

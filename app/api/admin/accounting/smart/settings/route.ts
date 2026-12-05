@@ -10,6 +10,22 @@ import { getSmartSettings } from "@/lib/accounting/smart/service";
 import { normalizeSmartSettings, SMART_APPROVAL_LABELS, SMART_MODELS } from "@/lib/accounting/smart/settings";
 import { getAiSettingsForClient } from "@/lib/ai/settings";
 import { toLatinDigits } from "@/lib/accounting/money";
+import { apiConfigFor, loadBaleConfig } from "@/lib/club/channels/bale";
+import { callBotApi } from "@/lib/club/channels/botapi";
+import { SITE_URL } from "@/lib/seo";
+
+/** ربات بله برای دریافت مدرک: همان ربات باشگاه؛ اینجا فقط وضعیتش (توکن، وب‌هوک، لینک) */
+async function botStatus() {
+  const cfg = await loadBaleConfig().catch(() => null);
+  if (!cfg) return { configured: false, username: null, link: null, webhookOk: false };
+  const info = cfg.webhookSecret ? await callBotApi<{ url?: string }>(apiConfigFor(cfg), "getWebhookInfo").catch(() => null) : null;
+  return {
+    configured: true,
+    username: cfg.username,
+    link: cfg.username ? `https://ble.ir/${cfg.username}?start=doc` : null,
+    webhookOk: !!cfg.webhookSecret && info?.url === `${SITE_URL}/api/club/bale/webhook/${cfg.webhookSecret}`,
+  };
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,8 +34,8 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const guard = await requirePermission(["ACC_SETTINGS", "ACC_SMART", "ACC_APPROVE"]);
   if (!guard.ok) return NextResponse.json({ error: guard.error }, { status: guard.status });
-  const [s, ai] = await Promise.all([getSmartSettings(), getAiSettingsForClient()]);
-  return NextResponse.json(serialize({ settings: s, models: SMART_MODELS, approvals: SMART_APPROVAL_LABELS, aiKey: ai.keySource !== "none" }));
+  const [s, ai, bot] = await Promise.all([getSmartSettings(), getAiSettingsForClient(), botStatus()]);
+  return NextResponse.json(serialize({ settings: s, models: SMART_MODELS, approvals: SMART_APPROVAL_LABELS, aiKey: ai.keySource !== "none", bot }));
 }
 
 export async function PATCH(req: Request) {

@@ -23,13 +23,13 @@ export async function GET(req: Request) {
     const stuck = await recoverStuck();
     if (stuck.length) after(() => Promise.all(stuck.map(enqueueRead)));
     const [data, s] = await Promise.all([
-      listSmartDocs({ status: url.searchParams.get("status"), q: url.searchParams.get("q") }),
+      listSmartDocs({ status: url.searchParams.get("status"), q: url.searchParams.get("q"), source: url.searchParams.get("source") }),
       getSmartSettings(),
     ]);
     return NextResponse.json(
       serialize({
         ...data,
-        settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled, model: s.model },
+        settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled, model: s.model, botEnabled: s.botEnabled },
         can: { upload: can(guard.access, "ACC_SMART"), approve: can(guard.access, "ACC_APPROVE"), settings: can(guard.access, "ACC_SETTINGS"), purchase: can(guard.access, "ACC_PURCHASE") },
       }),
     );

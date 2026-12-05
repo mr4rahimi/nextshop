@@ -126,6 +126,53 @@ export interface BotMessage {
   date: number;
   text?: string;
   contact?: BotContact;
+  /** عکس: چند اندازه، بزرگ‌ترین آخر */
+  photo?: BotPhotoSize[];
+  document?: BotDocument;
+  caption?: string;
+  /** چند عکسی که با هم (آلبوم) فرستاده شده‌اند یک شناسه دارند */
+  media_group_id?: string;
+}
+
+export interface BotPhotoSize {
+  file_id: string;
+  file_unique_id?: string;
+  width: number;
+  height: number;
+  file_size?: number;
+}
+
+export interface BotDocument {
+  file_id: string;
+  file_unique_id?: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
+}
+
+/**
+ * دریافت فایلی که کاربر به ربات فرستاده: `getFile` ← `/file/bot<TOKEN>/<file_path>` (قرارداد تلگرام؛ بله همان را دارد).
+ * ⚠️ سقف حجم پیش از دانلود (`file_size`) و پس از آن هر دو سنجیده شود؛ بله همیشه `file_size` نمی‌دهد.
+ */
+export async function downloadBotFile(cfg: BotApiConfig, fileId: string, maxBytes: number): Promise<Buffer> {
+  const f = await callBotApi<{ file_id: string; file_path?: string; file_size?: number }>(cfg, "getFile", { file_id: fileId });
+  if (f.file_size && f.file_size > maxBytes) throw new BotApiError("فایل بزرگ است", "VALIDATION");
+  const prefix = cfg.pathPrefix ? `/${cfg.pathPrefix}` : "";
+  const url = `${cfg.apiBase}/file${prefix}/bot${cfg.token}/${f.file_path ?? fileId}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  try {
+    const res = await fetch(url, { signal: controller.signal, cache: "no-store" });
+    if (!res.ok) throw new BotApiError(`دریافت فایل ناموفق (HTTP ${res.status})`, "BAD_RESPONSE");
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new BotApiError("فایل بزرگ است", "VALIDATION");
+    return buf;
+  } catch (err) {
+    if (err instanceof BotApiError) throw err;
+    throw new BotApiError("دریافت فایل از ربات ناموفق بود", "UNREACHABLE");
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface BotUpdate {

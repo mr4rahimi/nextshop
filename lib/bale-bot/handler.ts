@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { smartBotEnabled } from "@/lib/accounting/smart/bot";
 import { apiConfigFor, type BaleConfig } from "@/lib/club/channels/bale";
 import { callBotApi, type BotUpdate } from "@/lib/club/channels/botapi";
 import type { BaleCatalogConfig } from "./config";
@@ -99,6 +100,8 @@ export async function sendMainMenu(
   const rows = [[btn("🛍 محصولات", "cats:0")]];
   if (cat.searchEnabled) rows.push([btn("🔍 جستجوی محصول", "search")]);
   if (cat.showClubButton) rows.push([btn("⭐ باشگاه مشتریان", "club")]);
+  // ثبت هوشمند حسابداری: فروشنده و مشتری فاکتور/رسید را در همین ربات می‌فرستند
+  if (await smartBotEnabled()) rows.push([btn("📄 ارسال فاکتور یا رسید", "doc")]);
 
   await show(cfg, chatId, text, { inline_keyboard: rows }, editMessageId);
 }

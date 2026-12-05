@@ -97,3 +97,12 @@ ok(checkStatementDraft({ ...sd, closingBalance: "1400" }, ctxS).some((x) => x.le
 ok(checkStatementDraft(sd, { ...ctxS, openRecon: { id: "r", rows: 4, fromDate: "2026-11-01", statementDate: "2026-11-30" } }).some((x) => x.level === "red" && x.field === "recon"), "تطبیق باز با ردیف قرمز");
 ok(checkStatementDraft(sd, { ...ctxS, lastClosed: { statementDate: "2026-12-10", closingBalance: "0" } }).some((x) => x.level === "red" && x.field === "recon"), "پیش از تطبیق بسته قرمز");
 ok(sanitizeStatementDraft({ rows: [{ amount: "-۲۰۰", date: "2026-12-01" }] }).rows[0].amount === "-200", "پاک‌سازی مبلغ منفی");
+
+// ── ربات بله ──
+import { withSenderHint } from "@/lib/accounting/smart/bot";
+import { normalizeExtracted } from "@/lib/accounting/smart/read";
+import { needsManager as nm } from "@/lib/accounting/smart/settings";
+const xb = normalizeExtracted({ kind: "PURCHASE_INVOICE", seller: { name: "کرال", phone: "021-1234" } });
+ok(withSenderHint(xb, "PURCHASE_INVOICE", "09121234567")!.seller.phone === "021-1234 09121234567" && xb.seller.phone === "021-1234", "شماره‌ی فرستنده کنار تلفن فروشنده، بی تغییر خروجی خام");
+ok(withSenderHint(normalizeExtracted({ kind: "RECEIPT" }), "RECEIPT", "09121234567")!.receipt!.payerMobile === "09121234567", "رسید بی موبایل ← موبایل فرستنده");
+ok(nm(normalizeSmartSettings({}), 1n, "BALE") && !nm(normalizeSmartSettings({}), 1n, "PANEL") && !nm(normalizeSmartSettings({ botManager: false }), 1n, "BALE"), "مدرک ربات همیشه تأیید مدیر");

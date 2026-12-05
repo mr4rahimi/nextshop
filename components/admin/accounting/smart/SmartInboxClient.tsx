@@ -7,7 +7,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, FileUp, Loader2, Settings2, Sparkles } from "lucide-react";
+import { Camera, ExternalLink, FileUp, Loader2, Settings2, Sparkles } from "lucide-react";
 import { formatJalali } from "@/lib/club/jalali";
 import { faNum } from "@/lib/accounting/money";
 import { READY_KINDS, SMART_KIND_LABELS, SMART_STATUS_LABELS, type SmartKind, type SmartStatus } from "@/lib/accounting/smart/draft";
@@ -32,16 +32,23 @@ interface Row {
   submittedByName: string | null;
   resultType: string | null;
   resultId: string | null;
+  resultHref: string | null;
+  resultLabel: string | null;
   thumb: string | null;
+  source: string;
+  senderName: string | null;
+  senderPhone: string | null;
+  needsPages: boolean;
+  pdf: { url: string; name: string } | null;
 }
 interface Data {
   items: Row[];
   counts: Record<string, number>;
-  settings: { approval: SmartApproval; threshold: string; aiEnabled: boolean; model: string };
+  settings: { approval: SmartApproval; threshold: string; aiEnabled: boolean; model: string; botEnabled: boolean };
   can: { upload: boolean; approve: boolean; settings: boolean; purchase: boolean };
 }
 
-type Filter = "OPEN" | "AWAITING" | "POSTED" | "DISCARDED" | "ALL";
+type Filter = "OPEN" | "AWAITING" | "POSTED" | "DISCARDED" | "ALL" | "BOT";
 
 export const STATUS_TONE: Record<SmartStatus, "gray" | "blue" | "amber" | "red" | "green"> = {
   QUEUED: "gray",
@@ -58,6 +65,8 @@ interface Job {
   label: string;
   state: "prep" | "send" | "done" | "error";
   msg?: string;
+  /** مدرک ساخته‌شده — پیوند مستقیم کنار پیام */
+  id?: string;
 }
 
 export default function SmartInboxClient() {
@@ -74,7 +83,7 @@ export default function SmartInboxClient() {
 
   const load = useCallback(async () => {
     try {
-      setD(await api<Data>(`/api/admin/accounting/smart?status=${filter}`));
+      setD(await api<Data>(filter === "BOT" ? "/api/admin/accounting/smart?status=ALL&source=BALE" : `/api/admin/accounting/smart?status=${filter}`));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -86,12 +95,38 @@ export default function SmartInboxClient() {
   }, [load]);
 
   // تا وقتی مدرکی در صف یا در حال خواندن است، هر چند ثانیه تازه کن
-  const busy = !!d?.items.some((r) => r.status === "QUEUED" || r.status === "READING");
+  const busy = !!d?.items.some((r) => r.status === "QUEUED" || r.status === "READING") || filter === "BOT";
   useEffect(() => {
     if (!busy) return;
     const t = setInterval(() => void load(), 4000);
     return () => clearInterval(t);
   }, [busy, load]);
+
+  // PDF رسیده از ربات: سرور رسم PDF ندارد، پس همین مرورگر صفحه‌ها را عکس می‌کند و می‌فرستد (هر مدرک یک بار)
+  const preparing = useRef(new Set<string>());
+  useEffect(() => {
+    if (!d?.can.upload) return;
+    for (const r of d.items) {
+      if (!r.needsPages || !r.pdf || preparing.current.has(r.id)) continue;
+      preparing.current.add(r.id);
+      void (async () => {
+        try {
+          const res = await fetch(r.pdf!.url);
+          if (!res.ok) throw new Error();
+          const file = new File([await res.blob()], r.pdf!.name, { type: "application/pdf" });
+          const p = await preparePdf(file);
+          const form = new FormData();
+          p.pages.forEach((b, i) => form.append("page", b, `p${i + 1}.jpg`));
+          if (p.text) form.append("text", p.text);
+          await fetch(`/api/admin/accounting/smart/${r.id}/pages`, { method: "POST", body: form });
+          void load();
+        } catch {
+          // دفعه‌ی بعد که صف باز شود دوباره
+          preparing.current.delete(r.id);
+        }
+      })();
+    }
+  }, [d, load]);
 
   const setJob = (key: string, patch: Partial<Job>) => setJobs((js) => js.map((j) => (j.key === key ? { ...j, ...patch } : j)));
 
@@ -115,9 +150,9 @@ export default function SmartInboxClient() {
       if (note.trim()) form.append("note", note.trim());
       setJob(key, { state: "send" });
       const r = await fetch("/api/admin/accounting/smart", { method: "POST", body: form });
-      const j = (await r.json().catch(() => ({}))) as { error?: string; number?: number };
+      const j = (await r.json().catch(() => ({}))) as { error?: string; number?: number; id?: string };
       if (!r.ok) throw new Error(j.error ?? "آپلود نشد");
-      setJob(key, { state: "done", msg: `مدرک ${faNum(j.number ?? 0)} در صف خواندن` });
+      setJob(key, { state: "done", msg: `مدرک ${faNum(j.number ?? 0)} در صف خواندن`, id: j.id });
     } catch (e) {
       setJob(key, { state: "error", msg: (e as Error).message || "آماده نشد" });
     }
@@ -149,7 +184,7 @@ export default function SmartInboxClient() {
       <PageHeader
         title="ثبت هوشمند"
         help="accountingSmart"
-        desc="عکس یا فایل فاکتور را بدهید؛ سیستم می‌خواند، فروشنده و کالاها را پیدا می‌کند و پیش‌نویس می‌سازد. شما بازبینی و تأیید می‌کنید."
+        desc="عکس یا فایل فاکتور خرید، رسید، چک، قبض، لیست سازمان یا صورت‌حساب بانک را بدهید؛ سیستم نوعش را تشخیص می‌دهد، می‌خواند و پیش‌نویس می‌سازد. شما بازبینی و تأیید می‌کنید."
         actions={
           d?.can.settings ? (
             <Link href="/admin/accounting/settings?tab=general#smart-entry" className={btn.soft}>
@@ -228,6 +263,7 @@ export default function SmartInboxClient() {
                   <span className={`shrink-0 ${j.state === "error" ? "text-red-600" : j.state === "done" ? "text-emerald-600" : "text-gray-400"}`}>
                     {j.state === "prep" ? "آماده‌سازی…" : j.state === "send" ? "در حال آپلود…" : j.msg}
                   </span>
+                  {j.id && <Link href={`/admin/accounting/smart/${j.id}`} className="shrink-0 text-blue-600 font-bold">باز کردن ←</Link>}
                 </li>
               ))}
             </ul>
@@ -246,14 +282,15 @@ export default function SmartInboxClient() {
           { value: "POSTED", label: "ثبت‌شده" },
           { value: "DISCARDED", label: "کنار گذاشته" },
           { value: "ALL", label: "همه" },
+          ...(d?.settings.botEnabled || c.BOT ? [{ value: "BOT" as const, label: `از ربات بله${c.BOT ? ` (${faNum(c.BOT)})` : ""}` }] : []),
         ]}
       />
 
       <div className="mt-3 space-y-2">
         {d && !d.items.length && <Empty title="مدرکی نیست" desc={filter === "OPEN" ? "فاکتور یا رسید تازه را بالا آپلود کنید." : undefined} />}
         {d?.items.map((r) => (
-          <Link key={r.id} href={`/admin/accounting/smart/${r.id}`} className="block">
-            <Card className="p-3 flex items-center gap-3 hover:border-[var(--adm-border-strong)] transition">
+          <Card key={r.id} className="p-3 flex items-center gap-3 hover:border-[var(--adm-border-strong)] transition relative">
+            <Link href={`/admin/accounting/smart/${r.id}`} className="absolute inset-0 z-0 rounded-[inherit]" aria-label={`مدرک ${faNum(r.number)}`} />
               <div className="w-14 h-14 shrink-0 rounded-xl overflow-hidden bg-gray-100 dark:bg-white/5 flex items-center justify-center">
                 {r.thumb ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -271,17 +308,23 @@ export default function SmartInboxClient() {
                     {SMART_STATUS_LABELS[r.status]}
                   </Badge>
                   {(r.kind ?? r.kindHint) && <Badge>{SMART_KIND_LABELS[(r.kind ?? r.kindHint)!]}</Badge>}
+                  {r.source === "BALE" && <Badge tone="blue">ربات بله{r.senderName || r.senderPhone ? `: ${r.senderName ?? r.senderPhone}` : ""}</Badge>}
+                  {r.needsPages && <Badge tone="gray"><Loader2 className="inline w-3 h-3 animate-spin ml-1" />آماده‌سازی PDF</Badge>}
                 </div>
                 <p className="text-[11px] text-gray-500 mt-1 truncate">
                   {r.docRef ? `شماره‌ی ${r.docRef} · ` : ""}
                   {r.docDate ? `${formatJalali(new Date(r.docDate))} · ` : ""}
-                  {r.createdByName} · {formatJalali(new Date(r.createdAt))}
+                  {r.source === "BALE" ? (r.senderPhone ?? "بی شماره") : r.createdByName} · {formatJalali(new Date(r.createdAt))}
                   {r.status === "FAILED" && r.error ? ` · ${r.error}` : ""}
                 </p>
               </div>
               {r.total && <Money value={r.total} className="text-sm shrink-0" />}
-            </Card>
-          </Link>
+              {r.resultHref && (
+                <Link href={r.resultHref} className={`${btn.small} relative z-10 shrink-0`} title="سند ثبت‌شده">
+                  <ExternalLink className="w-3.5 h-3.5" /> {r.resultLabel ?? "سند"}
+                </Link>
+              )}
+          </Card>
         ))}
       </div>
     </div>

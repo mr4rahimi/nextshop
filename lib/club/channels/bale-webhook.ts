@@ -12,6 +12,7 @@ import {
   handleCatalogText,
   sendMainMenu,
 } from "@/lib/bale-bot/handler";
+import { BOT_DOC_HELP, handleSmartBotContact, handleSmartBotFile, hasBotFile, smartBotEnabled } from "@/lib/accounting/smart/bot";
 
 /**
  * پردازش آپدیت‌های ربات بله
@@ -32,6 +33,8 @@ import {
 
 const CMD_START = /^\/start\b/;
 const CMD_START_CLUB = /^\/start\s+club\b/;
+/** لینک `?start=doc` که به فروشنده و مشتری داده می‌شود: مستقیم «ارسال فاکتور یا رسید» */
+const CMD_START_DOC = /^\/start\s+doc\b/;
 const CMD_STOP = /^\/stop\b|^لغو$/;
 const CMD_POINTS = /^\/points\b|^امتیاز$/;
 
@@ -51,6 +54,10 @@ export async function handleBaleUpdate(update: BotUpdate): Promise<void> {
         await handleStart(cfg, cbChat);
         return;
       }
+      if (cb.data === "doc") {
+        await sendBaleMessage(cfg, cbChat, BOT_DOC_HELP).catch(() => {});
+        return;
+      }
       if (catalog.enabled) await handleCatalogCallback(cfg, catalog, cb);
       return;
     }
@@ -62,11 +69,21 @@ export async function handleBaleUpdate(update: BotUpdate): Promise<void> {
 
     // ── شماره‌ی تلفن رسید ─────────────────────────────────────────
     if (msg.contact) {
+      // فرستنده‌ی مدرکی که شماره نداده بود ← شماره مال ثبت هوشمند است، نه عضویت باشگاه
+      if (await handleSmartBotContact(cfg, chatId, msg.contact)) return;
       await handleContact(cfg, chatId, msg.contact, msg.from?.username ?? msg.chat.username ?? null);
       return;
     }
 
+    // ── عکس یا فایل ← ثبت هوشمند حسابداری (فاکتور، رسید، چک، قبض) ──
+    if (hasBotFile(msg) && (await handleSmartBotFile(cfg, msg))) return;
+
     const text = (msg.text ?? "").trim();
+
+    if (CMD_START_DOC.test(text) && (await smartBotEnabled())) {
+      await sendBaleMessage(cfg, chatId, BOT_DOC_HELP).catch(() => {});
+      return;
+    }
 
     if (CMD_START.test(text)) {
       // `/start club` همیشه عضویت؛ `/start` خالی با کاتالوگ روشن، منوی اصلی
