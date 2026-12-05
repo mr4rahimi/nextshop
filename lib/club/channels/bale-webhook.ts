@@ -12,6 +12,7 @@ import {
   handleCatalogText,
   sendMainMenu,
 } from "@/lib/bale-bot/handler";
+import { handleManagerCallback, handleManagerStart, handleManagerText } from "@/lib/accounting/smart/bot-manager";
 import { BOT_DOC_HELP, handleSmartBotContact, handleSmartBotFile, hasBotFile, smartBotEnabled } from "@/lib/accounting/smart/bot";
 
 /**
@@ -54,6 +55,8 @@ export async function handleBaleUpdate(update: BotUpdate): Promise<void> {
         await handleStart(cfg, cbChat);
         return;
       }
+      // تأیید/رد مدرک ثبت هوشمند توسط مدیر
+      if (cb.data && (await handleManagerCallback(cfg, cbChat, cb.data, cb.message?.message_id))) return;
       if (cb.data === "doc") {
         await sendBaleMessage(cfg, cbChat, BOT_DOC_HELP).catch(() => {});
         return;
@@ -79,6 +82,11 @@ export async function handleBaleUpdate(update: BotUpdate): Promise<void> {
     if (hasBotFile(msg) && (await handleSmartBotFile(cfg, msg))) return;
 
     const text = (msg.text ?? "").trim();
+
+    // لینک اتصال مدیر (`/start m_…`) پیش از بقیه‌ی /start
+    if (/^\/start\s+m_/.test(text) && (await handleManagerStart(cfg, chatId, text))) return;
+    // دلیل «رد» مدیری که همین الان دکمه زد
+    if (text && !text.startsWith("/") && (await handleManagerText(cfg, chatId, text))) return;
 
     if (CMD_START_DOC.test(text) && (await smartBotEnabled())) {
       await sendBaleMessage(cfg, chatId, BOT_DOC_HELP).catch(() => {});

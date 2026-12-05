@@ -177,7 +177,7 @@ export function checkOrgDraft(d: OrgDraft, ctx: OrgCheckContext): Flag[] {
   if (!d.date) flags.push({ level: "red", field: "date", msg: "تاریخ واریز را وارد کنید" });
   else if (d.date > ctx.today) flags.push({ level: "amber", field: "date", msg: "تاریخ واریز بعد از امروز است" });
   if (!d.treasuryId) flags.push({ level: "red", field: "treasury", msg: "بانکی که پول به آن واریز شد را انتخاب کنید" });
-  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg });
+  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg, ...(x.href ? { href: x.href } : {}) });
 
   const active = d.rows.filter((r) => !r.skip && big(r.amount) > 0n);
   if (!active.length) flags.push({ level: "red", field: "line", msg: "هیچ ردیفی با مبلغ برای ثبت نمانده است" });
@@ -304,6 +304,51 @@ export interface ReceiptCheckContext {
   /** قسط‌های باز اقساط شخصی همین مشتری */
   installments: { id: string; orgName: string; contract: number; seq: number; months: number; dueDate: string; open: string }[];
   duplicates: Duplicate[];
+  /** نشانه‌ی بانکی (`bankEvidence` در receipt.ts) — فقط نشانه، هرگز تأیید نهایی نیست */
+  bank?: BankEvidence | null;
+}
+
+/**
+ * آیا همین واریز/برداشت در صورت‌حساب واردشده‌ی همان حساب بانک دیده می‌شود؟
+ *   ref        مبلغ، تاریخ (±۳ روز) و شماره‌ی پیگیری می‌خوانند — قوی‌ترین نشانه
+ *   amount     فقط مبلغ و تاریخ — ممکن است واریز کس دیگری با همان مبلغ باشد
+ *   missing    صورت‌حساب این بازه وارد شده ولی چنین ردیفی نیست
+ *   nostatement صورت‌حساب این حساب هنوز تا این تاریخ وارد نشده (`coveredTo` آخرین تاریخ)
+ *   cash       نقد/بی بانک — بانکی برای دیدن نیست
+ * ⚠️ تصمیم کاربر (۱۴۰۵/۰۹/۱۵): هیچ رسیدی خودکار تأیید نهایی نمی‌شود؛ این فقط کمک تصمیم مدیر است.
+ */
+export interface BankEvidence {
+  status: "ref" | "amount" | "missing" | "nostatement" | "cash";
+  date?: string;
+  refNo?: string | null;
+  reconId?: string;
+  /** همان ردیف بانک قبلاً به سند دیگری تیک خورده */
+  ticked?: boolean;
+  /** چند ردیف با همین مبلغ در بازه بود */
+  count?: number;
+  coveredTo?: string | null;
+}
+
+/** پیام نشانه‌ی بانکی — صفحه‌ی بازبینی و پیام مدیر در ربات */
+export function bankEvidenceFlag(e: BankEvidence | null | undefined, kind: MoneyKind): Flag | null {
+  if (!e || kind === "CHEQUE") return null;
+  const what = kind === "PAYMENT" ? "برداشت" : "واریز";
+  const href = e.reconId ? `/admin/accounting/treasury/reconcile/${e.reconId}` : undefined;
+  const day = e.date ? ` (${e.date.replace(/-/g, "/")})` : "";
+  switch (e.status) {
+    case "ref":
+      return e.ticked
+        ? { level: "amber", field: "bank", msg: `این ${what} در صورت‌حساب بانک هست ولی قبلاً به سند دیگری تیک خورده؛ تکراری نباشد`, href }
+        : { level: "green", field: "bank", msg: `${what} با همین مبلغ و شماره‌ی پیگیری در صورت‌حساب بانک دیده شد${day} — باز هم تأیید با مدیر است`, href };
+    case "amount":
+      return { level: "amber", field: "bank", msg: `${what}ی با همین مبلغ${day} در صورت‌حساب بانک هست ولی شماره‌ی پیگیری‌اش نخواند${(e.count ?? 1) > 1 ? ` (${faNum(e.count!)} ردیف هم‌مبلغ)` : ""}؛ ممکن است مال کس دیگری باشد${e.ticked ? "، و قبلاً به سند دیگری تیک خورده" : ""}`, href };
+    case "missing":
+      return { level: "amber", field: "bank", msg: `در صورت‌حساب بانکِ واردشده چنین ${what}ی نیست؛ پیش از تأیید با بانک چک کنید`, href };
+    case "nostatement":
+      return { level: "amber", field: "bank", msg: e.coveredTo ? `صورت‌حساب این حساب فقط تا ${e.coveredTo.replace(/-/g, "/")} وارد شده؛ برای دیدن این ${what} صورت‌حساب تازه را وارد کنید` : `صورت‌حسابی از این حساب وارد نشده؛ ${what} را در بانک ببینید` };
+    default:
+      return null;
+  }
 }
 
 export const emptyCheque = (): ChequeFields => ({ serialNo: null, sayadId: null, bankName: null, branch: null, ownerName: null, dueDate: null, dueText: null });
@@ -399,11 +444,13 @@ export function checkReceiptDraft(d: ReceiptDraft, ctx: ReceiptCheckContext): Fl
   if (!d.partyId) flags.push({ level: "red", field: "party", msg: printedName ? `${who}ی «${printedName}» در اشخاص پیدا نشد؛ ${role} را انتخاب کنید` : d.kind === "PAYMENT" ? "به چه کسی پرداخت شد؟ طرف حساب را انتخاب کنید" : "از چه کسی دریافت شد؟ مشتری را انتخاب کنید" });
   else if (d.partyMatch === "name") flags.push({ level: "amber", field: "party", msg: `${role} فقط از روی نام پیدا شد («${d.partyName}»)؛ مطمئن شوید` });
   else if (d.partyMatch === "amount") flags.push({ level: "amber", field: "party", msg: `${role} از روی مبلغ (فاکتور یا قسط باز با همین مبلغ) پیشنهاد شد («${d.partyName}»)؛ مطمئن شوید` });
+  const bank = bankEvidenceFlag(ctx.bank, d.kind);
+  if (bank) flags.push(bank);
   const when = d.kind === "PAYMENT" ? "پرداخت" : d.kind === "CHEQUE" ? "دریافت چک" : "واریز";
   if (!d.date) flags.push({ level: "red", field: "date", msg: `تاریخ ${when} را وارد کنید` });
   else if (d.date > ctx.today) flags.push({ level: "amber", field: "date", msg: `تاریخ ${when} بعد از امروز است` });
   if (amount <= 0n) flags.push({ level: "red", field: "total", msg: d.kind === "CHEQUE" ? "مبلغ چک را وارد کنید" : `مبلغ ${when} را وارد کنید` });
-  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg });
+  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg, ...(x.href ? { href: x.href } : {}) });
   if (d.kind === "CHEQUE") {
     const c = d.cheque ?? emptyCheque();
     if (!c.serialNo) flags.push({ level: "red", field: "cheque", msg: "شماره‌ی سریال چک را وارد کنید" });

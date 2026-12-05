@@ -135,6 +135,8 @@ export interface Flag {
   field: string;
   line?: number;
   msg: string;
+  /** پیوند «دیدن» کنار پیام (تکراری، تطبیق بانکی) */
+  href?: string;
 }
 
 /** داده‌ای از پایگاه که کنترل‌ها لازم دارند (سرور می‌سازد و برای مرورگر هم می‌فرستد) */
@@ -269,7 +271,7 @@ export function checkDraft(d: PurchaseDraft, ctx: CheckContext): Flag[] {
   if (!d.docRef) flags.push({ level: "amber", field: "docRef", msg: "شماره‌ی فاکتور فروشنده خوانده نشد؛ برای جلوگیری از ثبت تکراری بهتر است وارد شود" });
 
   // ── تکراری ──
-  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg });
+  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg, ...(x.href ? { href: x.href } : {}) });
 
   // ── ردیف‌ها ──
   const active = d.lines.filter((l) => !l.skip);

@@ -106,3 +106,11 @@ const xb = normalizeExtracted({ kind: "PURCHASE_INVOICE", seller: { name: "کر�
 ok(withSenderHint(xb, "PURCHASE_INVOICE", "09121234567")!.seller.phone === "021-1234 09121234567" && xb.seller.phone === "021-1234", "شماره‌ی فرستنده کنار تلفن فروشنده، بی تغییر خروجی خام");
 ok(withSenderHint(normalizeExtracted({ kind: "RECEIPT" }), "RECEIPT", "09121234567")!.receipt!.payerMobile === "09121234567", "رسید بی موبایل ← موبایل فرستنده");
 ok(nm(normalizeSmartSettings({}), 1n, "BALE") && !nm(normalizeSmartSettings({}), 1n, "PANEL") && !nm(normalizeSmartSettings({ botManager: false }), 1n, "BALE"), "مدرک ربات همیشه تأیید مدیر");
+
+// ── نشانه‌ی بانکی و تأیید مدیر ──
+import { bankEvidenceFlag } from "@/lib/accounting/smart/draft-money";
+ok(bankEvidenceFlag({ status: "ref", date: "2026-12-05" }, "RECEIPT")?.level === "green" && bankEvidenceFlag({ status: "ref", ticked: true }, "RECEIPT")?.level === "amber", "پیگیری خواند سبز؛ تیک‌خورده زرد");
+ok(bankEvidenceFlag({ status: "amount", count: 2 }, "RECEIPT")?.level === "amber" && bankEvidenceFlag({ status: "missing" }, "PAYMENT")?.level === "amber", "فقط مبلغ یا نبود ← زرد، هرگز قرمز یا ثبت خودکار");
+ok(bankEvidenceFlag({ status: "ref" }, "CHEQUE") === null && bankEvidenceFlag({ status: "cash" }, "RECEIPT") === null, "چک و نقد نشانه‌ی بانکی ندارند");
+ok(nm(normalizeSmartSettings({ approval: "ACCOUNTANT" }), 1n, "PANEL", "RECEIPT") && nm(normalizeSmartSettings({}), 1n, "PANEL", "CHEQUE") && !nm(normalizeSmartSettings({ receiptManager: false }), 1n, "PANEL", "RECEIPT"), "رسید و چک همیشه مدیر (قابل خاموش کردن)");
+ok(normalizeSmartSettings({ botManagers: [{ userId: "u", chatId: "1", name: "n" }, { bad: 1 }] }).botManagers.length === 1, "فهرست مدیرهای ربات پاک‌سازی می‌شود");

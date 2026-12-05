@@ -23,6 +23,29 @@ export default function SmartSettingsCard({ readOnly }: { readOnly: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [mgrLink, setMgrLink] = useState<string | null>(null);
+
+  async function connectMe() {
+    setError(null);
+    try {
+      const r = await api<{ ok: boolean; link?: string; error?: string }>("/api/admin/accounting/smart/bot-link", { method: "POST" });
+      if (!r.ok || !r.link) throw new Error(r.error ?? "لینک ساخته نشد");
+      setMgrLink(r.link);
+      window.open(r.link, "_blank", "noopener");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function removeManager(userId: string) {
+    if (!confirm("اتصال این مدیر به ربات قطع شود؟")) return;
+    try {
+      const r = await api<{ settings: SmartSettings }>("/api/admin/accounting/smart/settings", { method: "PATCH", json: { removeManager: userId } });
+      setS(r.settings);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   useEffect(() => {
     api<Data>("/api/admin/accounting/smart/settings")
@@ -72,6 +95,15 @@ export default function SmartSettingsCard({ readOnly }: { readOnly: boolean }) {
               <AmountInput value={s.threshold === "0" ? "" : s.threshold} onChange={(v) => setS({ ...s, threshold: v || "0" })} disabled={readOnly} className="max-w-xs" />
             </Field>
           )}
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={s.receiptManager} disabled={readOnly} onChange={(e) => setS({ ...s, receiptManager: e.target.checked })} />
+            <span>
+              رسید واریز و چک دریافتی همیشه تأیید مدیر بخواهد (پیشنهادی)
+              <span className="block text-[11px] text-gray-400 leading-5">
+                رسید جعلی با همان مبلغ ممکن است. دیده شدن واریز در صورت‌حساب بانک فقط نشانه‌ی سبز کنار رسید است و هیچ رسیدی خودکار ثبت نمی‌شود.
+              </span>
+            </span>
+          </label>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={s.aiEnabled} disabled={readOnly} onChange={(e) => setS({ ...s, aiEnabled: e.target.checked })} />
             <span>
@@ -131,6 +163,28 @@ export default function SmartSettingsCard({ readOnly }: { readOnly: boolean }) {
                     onChange={(e) => setS({ ...s, botDailyLimit: Number(e.target.value.replace(/[۰-۹]/g, (c) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(c))).replace(/\D/g, "")) || 0 })}
                   />
                 </label>
+                <div className="rounded-lg bg-gray-50 dark:bg-white/5 p-2.5 space-y-1.5">
+                  <p className="text-xs font-bold">تأیید مدیر در ربات</p>
+                  <p className="text-[11px] text-gray-500 leading-5">
+                    مدیری که وصل شود، هر مدرکِ منتظر تأیید (و هر مدرک رسیده از ربات) را با عکس، خلاصه، هشدارها و دکمه‌ی «تأیید و ثبت» یا «رد» در بله می‌گیرد. موارد قرمز فقط در پنل درست می‌شوند.
+                  </p>
+                  {s.botManagers.length ? (
+                    <ul className="text-xs space-y-1">
+                      {s.botManagers.map((m) => (
+                        <li key={m.userId} className="flex items-center gap-2">
+                          <span className="font-bold">{m.name}</span>
+                          {!readOnly && <button type="button" className="text-red-600 text-[11px]" onClick={() => removeManager(m.userId)}>قطع</button>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[11px] text-gray-400">هنوز مدیری وصل نشده است.</p>
+                  )}
+                  {d.bot.configured && (
+                    <button type="button" className={btn.small} onClick={connectMe}>اتصال من به ربات برای تأیید</button>
+                  )}
+                  {mgrLink && <p className="text-[11px] text-gray-500">اگر بله باز نشد این لینک را در گوشی باز کنید (۲۴ ساعت اعتبار): <a href={mgrLink} className="text-blue-600 break-all" dir="ltr">{mgrLink}</a></p>}
+                </div>
                 {!d.bot.configured ? (
                   <p className="text-xs text-amber-700">ربات بله هنوز وصل نشده است. از «یکپارچه‌سازی ← ربات بله» توکن ربات را ثبت کنید.</p>
                 ) : !d.bot.webhookOk ? (

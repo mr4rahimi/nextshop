@@ -142,7 +142,7 @@ export function checkExpenseDraft(d: ExpenseDraft, ctx: ExpenseCheckContext): Fl
   const flags: Flag[] = [];
   if (!d.date) flags.push({ level: "red", field: "date", msg: "تاریخ را وارد کنید" });
   else if (d.date > ctx.today) flags.push({ level: "amber", field: "date", msg: "تاریخ بعد از امروز است" });
-  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg });
+  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg, ...(x.href ? { href: x.href } : {}) });
   if (!d.lines.length) flags.push({ level: "red", field: "line", msg: "دست‌کم یک ردیف هزینه لازم است" });
   d.lines.forEach((l, i) => {
     const at = `ردیف ${faNum(i + 1)}`;
@@ -264,7 +264,7 @@ export function checkStatementDraft(d: StatementDraft, ctx: StatementCheckContex
   const flags: Flag[] = [];
   const rows = statementRows(d);
   if (!d.treasuryId) flags.push({ level: "red", field: "treasury", msg: d.printed.accountNo || d.printed.cardNo ? `حساب ${d.printed.accountNo ?? d.printed.cardNo} در بانک‌ها پیدا نشد؛ حساب بانکی را انتخاب کنید` : "این صورت‌حساب کدام حساب بانکی است؟" });
-  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg });
+  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg, ...(x.href ? { href: x.href } : {}) });
   if (!rows.length) flags.push({ level: "red", field: "line", msg: "هیچ ردیف مبلغ‌داری نیست" });
   d.rows.forEach((r, i) => {
     if (r.skip || big(r.amount) === 0n) return;

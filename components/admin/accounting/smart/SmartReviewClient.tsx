@@ -73,7 +73,7 @@ interface View {
   result: { id: string; number: number | null; total: string; status: string; kind: "invoice" | "money" | "recon"; label: string; href: string } | null;
   links: { label: string; href: string }[];
   next: { id: string; number: number; status: SmartStatus } | null;
-  settings: { approval: SmartApproval; threshold: string; aiEnabled: boolean; botManager: boolean };
+  settings: { approval: SmartApproval; threshold: string; aiEnabled: boolean; botManager: boolean; receiptManager: boolean };
   periods?: { value: string; label: string }[];
   postPermLabel: string | null;
   needsManager: boolean;
@@ -204,9 +204,10 @@ export default function SmartReviewClient({ id }: { id: string }) {
     // همان needsManager سرور، با جمع زنده‌ی فرم — کسی که خودش تأییدکننده است مستقیم ثبت می‌کند
     if (!v || liveTotal === null || v.can.selfApprove) return false;
     if (v.doc.source === "BALE" && v.settings.botManager) return true;
+    if (v.settings.receiptManager && (anyDraft?.kind === "RECEIPT" || anyDraft?.kind === "CHEQUE")) return true;
     if (v.settings.approval === "ACCOUNTANT") return false;
     return v.settings.approval === "MANAGER" || liveTotal > big(v.settings.threshold);
-  }, [v, liveTotal]);
+  }, [v, liveTotal, anyDraft?.kind]);
   const KIND_ACT: Record<string, string> = {
     PURCHASE_INVOICE: "فاکتور خرید", ORG_PAYMENTS: "دریافت از سازمان", RECEIPT: "دریافت", PAYMENT: "پرداخت", CHEQUE: "چک دریافتی", EXPENSE: "هزینه", BANK_STATEMENT: "صورت‌حساب در تطبیق بانکی",
   };
@@ -782,7 +783,10 @@ function Flags({ flags }: { flags: Flag[] }) {
       {head.map((f, i) => (
         <p key={i} className={`text-xs flex items-start gap-1.5 ${f.level === "red" ? "text-red-600 font-bold" : f.level === "amber" ? "text-amber-700 dark:text-amber-400" : "text-emerald-600"}`}>
           {f.level === "green" ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
-          {f.msg}
+          <span>
+            {f.msg}
+            {f.href && <Link href={f.href} className="mr-1.5 text-blue-600 font-bold">دیدن ←</Link>}
+          </span>
         </p>
       ))}
       {(lineRed > 0 || lineAmber > 0) && (

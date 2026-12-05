@@ -30,7 +30,27 @@ export interface SmartSettings {
   botNotify: boolean;
   /** سقف مدرک هر فرستنده در شبانه‌روز (جلوی هرزنامه) */
   botDailyLimit: number;
+  /**
+   * رسید واریز و چک دریافتی (از هر جا) همیشه تأیید مدیر می‌خواهد — رسید جعلی با همان مبلغ ممکن است؛
+   * دیدن واریز در صورت‌حساب بانک فقط نشانه است و هرگز جای تأیید مدیر را نمی‌گیرد. (تصمیم کاربر ۱۴۰۵/۰۹/۱۵)
+   */
+  receiptManager: boolean;
+  /**
+   * مدیرهایی که در ربات بله وصل شده‌اند (لینک امضاشده از پنل): مدرک منتظر تأیید با عکس و دکمه‌ی «تأیید و ثبت»
+   * برایشان می‌رود. ⚠️ فقط از مسیر اتصال/قطع عوض می‌شود، نه از فرم تنظیمات.
+   */
+  botManagers: BotManager[];
 }
+
+export interface BotManager {
+  userId: string;
+  chatId: string;
+  name: string;
+  at: string;
+}
+
+/** نوع‌هایی که «پول آمد» را با یک عکس ادعا می‌کنند */
+export const INCOMING_KINDS = ["RECEIPT", "CHEQUE"] as const;
 
 export const SMART_APPROVAL_LABELS: Record<SmartApproval, string> = {
   ACCOUNTANT: "تأیید حسابدار کافی است (همان‌جا ثبت شود)",
@@ -55,6 +75,8 @@ export const DEFAULT_SMART_SETTINGS: SmartSettings = {
   botManager: true,
   botNotify: true,
   botDailyLimit: 30,
+  receiptManager: true,
+  botManagers: [],
 };
 
 export function normalizeSmartSettings(raw: unknown): SmartSettings {
@@ -77,12 +99,18 @@ export function normalizeSmartSettings(raw: unknown): SmartSettings {
     botManager: bool(r.botManager, DEFAULT_SMART_SETTINGS.botManager),
     botNotify: bool(r.botNotify, DEFAULT_SMART_SETTINGS.botNotify),
     botDailyLimit: Number.isInteger(lim) && lim >= 1 && lim <= 500 ? lim : DEFAULT_SMART_SETTINGS.botDailyLimit,
+    receiptManager: bool(r.receiptManager, DEFAULT_SMART_SETTINGS.receiptManager),
+    botManagers: (Array.isArray(r.botManagers) ? r.botManagers : [])
+      .filter((m): m is BotManager => !!m && typeof m === "object" && typeof (m as BotManager).userId === "string" && typeof (m as BotManager).chatId === "string")
+      .map((m) => ({ userId: m.userId, chatId: m.chatId, name: typeof m.name === "string" ? m.name.slice(0, 100) : "", at: typeof m.at === "string" ? m.at : "" }))
+      .slice(0, 20),
   };
 }
 
 /** آیا ثبت این مبلغ بعد از تأیید حسابدار هنوز تأیید مدیر می‌خواهد؟ (مدرک ربات با `botManager` همیشه) */
-export function needsManager(s: SmartSettings, amount: bigint, source?: string | null): boolean {
+export function needsManager(s: SmartSettings, amount: bigint, source?: string | null, kind?: string | null): boolean {
   if (source === "BALE" && s.botManager) return true;
+  if (s.receiptManager && kind && (INCOMING_KINDS as readonly string[]).includes(kind)) return true;
   if (s.approval === "ACCOUNTANT") return false;
   if (s.approval === "MANAGER") return true;
   return amount > BigInt(s.threshold || "0");

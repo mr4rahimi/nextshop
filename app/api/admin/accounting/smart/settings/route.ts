@@ -45,7 +45,9 @@ export async function PATCH(req: Request) {
     const b = await readJson<Record<string, unknown>>(req);
     const cur = await getSmartSettings();
     const threshold = "threshold" in b ? toLatinDigits(String(b.threshold ?? "0")).replace(/\D/g, "") || "0" : cur.threshold;
-    const next = normalizeSmartSettings({ ...cur, ...b, threshold });
+    // مدیرهای ربات فقط از مسیر اتصال/قطع؛ «removeManager» از همین فرم یکی را قطع می‌کند
+    const botManagers = typeof b.removeManager === "string" ? cur.botManagers.filter((m) => m.userId !== b.removeManager) : cur.botManagers;
+    const next = normalizeSmartSettings({ ...cur, ...b, threshold, botManagers });
     await prisma.accSettings.upsert({
       where: { id: "singleton" },
       update: { smartEntry: next as unknown as Prisma.InputJsonValue },

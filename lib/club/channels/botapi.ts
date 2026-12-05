@@ -102,6 +102,28 @@ export async function callBotApi<T = unknown>(
   throw new BotApiError(desc, "BAD_RESPONSE");
 }
 
+/** فرستادن عکس با بایت‌هایش (multipart) — عکس مدرک پشت احراز هویت پنل است و آدرس عمومی ندارد */
+export async function sendBotPhoto(cfg: BotApiConfig, chatId: string | number, photo: Buffer, caption: string, replyMarkup?: unknown): Promise<void> {
+  const prefix = cfg.pathPrefix ? `/${cfg.pathPrefix}` : "";
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("caption", caption.slice(0, 1000));
+  if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup));
+  form.append("photo", new Blob([new Uint8Array(photo)], { type: "image/jpeg" }), "doc.jpg");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  try {
+    const res = await fetch(`${cfg.apiBase}${prefix}/bot${cfg.token}/sendPhoto`, { method: "POST", body: form, signal: controller.signal, cache: "no-store" });
+    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    if (!body.ok) throw new BotApiError(body.description ?? `HTTP ${res.status}`, res.status === 403 ? "BLOCKED" : "BAD_RESPONSE");
+  } catch (err) {
+    if (err instanceof BotApiError) throw err;
+    throw new BotApiError("ارسال عکس به ربات ناموفق بود", "UNREACHABLE");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ─── انواع مشترک ───────────────────────────────────────────────────
 
 export interface BotUser {

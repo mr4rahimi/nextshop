@@ -19,6 +19,7 @@ import { AccError } from "../errors";
 import type { Actor } from "../ledger/post";
 import { big } from "./draft";
 import {
+  type BankEvidence,
   emptyCheque, emptyReceiptDraft, printedCounterparty, receiptAllocations, RECEIPT_METHOD_LABELS,
   type Duplicate, type MoneyKind, type ReceiptCheckContext, type ReceiptDraft,
 } from "./draft-money";
@@ -177,6 +178,46 @@ export async function rematchReceipt(db: Db, doc: { id: string; fileHash: string
 
 // ── زمینه‌ی کنترل ──────────────────────────────────────────────────────────
 
+const DAY = 86_400_000;
+const onlyDigits = (v: string | null | undefined) => toLatinDigits(v ?? "").replace(/\D/g, "");
+
+/**
+ * نشانه‌ی بانکی رسید: همین مبلغ (واریز +، برداشت −) در ±۳ روز در ردیف‌های صورت‌حسابِ واردشده‌ی همان حساب
+ * (یا اگر بانک انتخاب نشده، همه‌ی حساب‌های بانک). شماره‌ی پیگیری که در شماره‌ی مرجع یا شرح ردیف بیاید ← «ref».
+ * ⚠️ فقط نشانه است؛ تأیید نهایی همیشه با مدیر (تصمیم کاربر ۱۴۰۵/۰۹/۱۵).
+ */
+export async function bankEvidence(db: Db, d: ReceiptDraft): Promise<BankEvidence | null> {
+  if (d.kind === "CHEQUE" || !d.date) return null;
+  const amount = big(d.amount);
+  if (amount <= 0n) return null;
+  if (d.method === "CASH") return { status: "cash" };
+  const t = d.treasuryId ? await db.accTreasury.findUnique({ where: { id: d.treasuryId }, select: { kind: true } }) : null;
+  if (t?.kind === "CASH") return { status: "cash" };
+  const day = new Date(`${d.date}T00:00:00.000Z`);
+  const recon = d.treasuryId ? { treasuryId: d.treasuryId } : { treasury: { kind: { in: ["BANK", "POS"] as never } } };
+  const rows = await db.accBankStatementRow.findMany({
+    where: { amount: d.kind === "PAYMENT" ? -amount : amount, date: { gte: new Date(day.getTime() - 3 * DAY), lte: new Date(day.getTime() + 3 * DAY) }, recon },
+    select: { id: true, date: true, refNo: true, description: true, reconId: true, _count: { select: { items: true } } },
+    take: 20,
+  });
+  const track = onlyDigits(d.trackingCode);
+  const refHit = track.length >= 5
+    ? rows.find((r) => {
+        const txt = onlyDigits(`${r.refNo ?? ""} ${r.description ?? ""}`);
+        const ref = onlyDigits(r.refNo);
+        return txt.includes(track.slice(-Math.min(track.length, 8))) || (ref.length >= 5 && track.endsWith(ref.slice(-8)));
+      })
+    : undefined;
+  const pick = refHit ?? rows.sort((a, b) => Math.abs(a.date.getTime() - day.getTime()) - Math.abs(b.date.getTime() - day.getTime()))[0];
+  if (pick) {
+    return { status: refHit ? "ref" : "amount", date: dayValue(pick.date), refNo: pick.refNo, reconId: pick.reconId, ticked: pick._count.items > 0, count: rows.length };
+  }
+  // نبودِ ردیف فقط وقتی معنا دارد که صورت‌حساب این تاریخ را پوشش بدهد
+  const last = await db.accBankStatementRow.findFirst({ where: { recon }, orderBy: { date: "desc" }, select: { date: true } });
+  if (last && last.date.getTime() >= day.getTime() + DAY) return { status: "missing" };
+  return { status: "nostatement", coveredTo: last ? dayValue(last.date) : null };
+}
+
 export async function receiptContext(db: Db, doc: { id: string; fileHash: string | null }, d: ReceiptDraft): Promise<ReceiptCheckContext> {
   const [treasuries, fileDup, trackDup] = await Promise.all([treasuryOptions(db, ["BANK", "CASH", "POS"]), fileDuplicate(db, doc), d.kind === "CHEQUE" ? Promise.resolve([]) : trackingDuplicate(db, d.trackingCode)]);
   const duplicates: Duplicate[] = [...fileDup, ...trackDup];
@@ -216,7 +257,7 @@ export async function receiptContext(db: Db, doc: { id: string; fileHash: string
     const other = await db.accSmartDoc.findFirst({ where: { id: { not: doc.id }, kind: d.kind, docRef: d.trackingCode, status: { in: ["POSTED", "AWAITING"] } }, select: { id: true, number: true } });
     if (other) duplicates.push({ level: "red", msg: `رسیدی با همین شماره‌ی پیگیری در مدرک ${faNum(other.number)} ثبت شده است`, href: `/admin/accounting/smart/${other.id}` });
   }
-  return { today: dayValue(todayKey()), treasuries, open, installments, duplicates };
+  return { today: dayValue(todayKey()), treasuries, open, installments, duplicates, bank: await bankEvidence(db, d) };
 }
 
 // ── ثبت ──────────────────────────────────────────────────────────────────

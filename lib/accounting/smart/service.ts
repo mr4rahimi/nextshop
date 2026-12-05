@@ -253,6 +253,7 @@ function pump() {
     const id = Q.waiting.shift()!;
     Q.running.add(id);
     readDoc(id)
+      .then(() => afterRead(id))
       .catch((e) => console.error("[smart-read]", id, e))
       .finally(() => {
         Q.running.delete(id);
@@ -261,6 +262,16 @@ function pump() {
         pump();
       });
   }
+}
+
+/** مدرک ربات که خوانده شد ← اعلان به مدیرهای وصل در ربات (یک بار) */
+async function afterRead(id: string) {
+  const doc = await prisma.accSmartDoc.findUnique({ where: { id }, select: { source: true, status: true, log: true } });
+  if (!doc || doc.source !== "BALE" || doc.status !== "READY") return;
+  const told = Array.isArray(doc.log) && (doc.log as { action?: string }[]).some((l) => l?.action === "اعلان در ربات بله");
+  if (told) return;
+  const { notifyManagers } = await import("./bot-manager");
+  await notifyManagers(id, "ready");
 }
 
 /** مدرک‌هایی که با ری‌استارت سرور در صف یا وسط خواندن ماندند دوباره در صف می‌روند */
@@ -408,10 +419,10 @@ export async function smartDocView(id: string, access: StaffAccess) {
     result,
     links,
     next,
-    settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled, botManager: s.botManager },
+    settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled, botManager: s.botManager, receiptManager: s.receiptManager },
     periods: doc.kind === "ORG_PAYMENTS" ? recentPeriods() : undefined,
     postPermLabel: post?.label ?? null,
-    needsManager: needsManager(s, total, doc.source) && !can(access, "ACC_APPROVE"),
+    needsManager: needsManager(s, total, doc.source, doc.kind) && !can(access, "ACC_APPROVE"),
     can: {
       edit: can(access, "ACC_SMART") && (doc.status === "READY" || doc.status === "FAILED"),
       post: !!post && can(access, post.perm),
@@ -731,7 +742,7 @@ export async function submitDoc(id: string, raw: unknown, access: StaffAccess, a
   const s = await getSmartSettings();
   const ready = await assertReady(doc, s);
   const total = ready.total;
-  const manager = needsManager(s, total, doc.source) && !can(access, "ACC_APPROVE");
+  const manager = needsManager(s, total, doc.source, doc.kind) && !can(access, "ACC_APPROVE");
 
   if (manager) {
     // پیش‌اجرا: ایراد ثبت (تاریخ قفل، سال مالی، کالای غیرفعال) همین حالا به حسابدار گفته شود
@@ -751,6 +762,7 @@ export async function submitDoc(id: string, raw: unknown, access: StaffAccess, a
       rejectNote: null,
       log: withLog(doc, actor.name, "تأیید حسابدار — فرستاده برای مدیر", `${formatAmount(total)} تومان`),
     });
+    void import("./bot-manager").then((m) => m.notifyManagers(id, "awaiting"));
     return { status: "AWAITING" as const, resultType: null, resultId: null, label: null };
   }
 
