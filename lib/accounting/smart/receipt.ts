@@ -1,5 +1,6 @@
 /**
- * ثبت هوشمند رسید واریز مشتری (کارت‌به‌کارت، فیش، پوز) — docs/plans/smart-entry.md «فاز ۲».
+ * ثبت هوشمند رسید واریز مشتری (کارت‌به‌کارت، فیش، پوز) — docs/plans/smart-entry.md «فاز ۲»؛
+ * فاز ۳: رسید پرداخت به دیگران (PAYMENT ← فاکتور خرید) و چک دریافتی (CHEQUE) با همین موتور.
  *
  * تطبیق: بانک مقصد (کارت/حساب روی رسید ← کارت/حساب/شبای خزانه)، مشتری (موبایل ← نام ← مبلغ: فاکتور فروش
  * یا قسط شخصیِ باز با همین مبلغ)، مقصد پول (فاکتورهای باز، قسط شخصی یا علی‌الحساب).
@@ -18,7 +19,8 @@ import { AccError } from "../errors";
 import type { Actor } from "../ledger/post";
 import { big } from "./draft";
 import {
-  emptyReceiptDraft, receiptAllocations, RECEIPT_METHOD_LABELS, type Duplicate, type ReceiptCheckContext, type ReceiptDraft,
+  emptyCheque, emptyReceiptDraft, printedCounterparty, receiptAllocations, RECEIPT_METHOD_LABELS,
+  type Duplicate, type MoneyKind, type ReceiptCheckContext, type ReceiptDraft,
 } from "./draft-money";
 import { cleanPartyName, parsePrintedDate, similarity, tokens } from "./match";
 import { fileDuplicate, trackingDuplicate, treasuryOptions } from "./org";
@@ -29,10 +31,12 @@ type Db = Prisma.TransactionClient | typeof prisma;
 const digits = (v: string | null | undefined) => toLatinDigits(v ?? "").replace(/\D/g, "");
 
 /** خزانه‌ی مقصد از کارت/حساب چاپ‌شده — چهار رقم آخر کارت یا حساب (رسیدها بقیه را ستاره می‌زنند) */
-export async function matchTreasury(db: Db, d: Pick<ReceiptDraft, "printed" | "method">): Promise<Pick<ReceiptDraft, "treasuryId" | "treasuryMatch">> {
+export async function matchTreasury(db: Db, d: Pick<ReceiptDraft, "printed" | "method" | "kind">): Promise<Pick<ReceiptDraft, "treasuryId" | "treasuryMatch">> {
+  if (d.kind === "CHEQUE") return { treasuryId: null, treasuryMatch: null };
   const kinds = d.method === "CASH" ? ["CASH" as const] : d.method === "POS" ? ["POS" as const, "BANK" as const] : ["BANK" as const];
   const rows = await db.accTreasury.findMany({ where: { isActive: true, kind: { in: kinds } }, select: { id: true, kind: true, cardNo: true, accountNo: true, sheba: true } });
-  const want = [d.printed.destCard, d.printed.destAccount].map(digits).filter((s) => s.length >= 4);
+  // دریافت: حساب مقصد مال ماست؛ پرداخت: کارت مبدأ
+  const want = (d.kind === "PAYMENT" ? [d.printed.payerCard] : [d.printed.destCard, d.printed.destAccount]).map(digits).filter((s) => s.length >= 4);
   if (want.length) {
     const hit = rows.filter((t) =>
       want.some((w) => [t.cardNo, t.accountNo, t.sheba].map(digits).some((s) => s.length >= 4 && (s === w || (w.length >= 4 && s.endsWith(w.slice(-4)) && (w.length < 8 || s.endsWith(w.slice(-8))))))),
@@ -44,15 +48,16 @@ export async function matchTreasury(db: Db, d: Pick<ReceiptDraft, "printed" | "m
   return { treasuryId: null, treasuryMatch: null };
 }
 
-/** مشتری‌هایی که فاکتور فروش یا قسط شخصیِ باز درست با همین مبلغ دارند */
-async function byAmount(db: Db, amount: bigint): Promise<{ partyId: string; why: string }[]> {
+/** اشخاصی که فاکتور (فروش یا خرید) یا قسط شخصیِ باز درست با همین مبلغ دارند */
+async function byAmount(db: Db, amount: bigint, kind: MoneyKind): Promise<{ partyId: string; why: string }[]> {
   if (amount <= 0n) return [];
+  const type = kind === "PAYMENT" ? "PURCHASE" : "SALES";
   const [invs, insts] = await Promise.all([
     db.$queryRaw<{ partyId: string; number: number | null }[]>`
       SELECT "partyId", number FROM "AccInvoice"
-      WHERE type = 'SALES' AND status = 'ISSUED' AND "partyId" IS NOT NULL AND total - "paidTotal" = ${amount}
+      WHERE type = ${type}::"AccInvoiceType" AND status = 'ISSUED' AND "partyId" IS NOT NULL AND total - "paidTotal" = ${amount}
       ORDER BY date DESC LIMIT 10`,
-    db.accOrgInstallment.findMany({
+    kind === "PAYMENT" ? Promise.resolve([]) : db.accOrgInstallment.findMany({
       where: { contract: { status: "ACTIVE", org: { selfPay: true } } },
       select: { amount: true, paid: true, contract: { select: { partyId: true, number: true } } },
       take: 5000,
@@ -63,28 +68,29 @@ async function byAmount(db: Db, amount: bigint): Promise<{ partyId: string; why:
   return out;
 }
 
-export async function matchPayer(db: Db, d: Pick<ReceiptDraft, "printed" | "amount">): Promise<Pick<ReceiptDraft, "partyId" | "partyName" | "partyMatch" | "partyCandidates">> {
+export async function matchPayer(db: Db, d: Pick<ReceiptDraft, "printed" | "amount" | "kind" | "cheque">): Promise<Pick<ReceiptDraft, "partyId" | "partyName" | "partyMatch" | "partyCandidates">> {
   const base = { mergedIntoId: null, isActive: true } satisfies Prisma.AccPartyWhereInput;
   const mob = digits(d.printed.payerMobile);
   if (mob.length >= 10) {
-    const hit = await db.accParty.findFirst({ where: { ...base, mobile: { endsWith: mob.slice(-10) } }, orderBy: { isCustomer: "desc" }, select: { id: true, name: true } });
+    const hit = await db.accParty.findFirst({ where: { ...base, mobile: { endsWith: mob.slice(-10) } }, orderBy: d.kind === "PAYMENT" ? { isSupplier: "desc" } : { isCustomer: "desc" }, select: { id: true, name: true } });
     if (hit) return { partyId: hit.id, partyName: hit.name, partyMatch: "mobile" };
   }
-  const amountHits = await byAmount(db, big(d.amount));
+  const amountHits = await byAmount(db, big(d.amount), d.kind);
   const amountIds = new Set(amountHits.map((h) => h.partyId));
-  const name = cleanPartyName(d.printed.payerName);
-  const want = tokens(name).filter((t) => !/^\d+$/.test(t) && !["آقای", "خانم"].includes(t));
+  const name = cleanPartyName(printedCounterparty(d as ReceiptDraft));
+  const plain = (v: string | null) => tokens(v).filter((t) => !["آقای", "خانم"].includes(t));
+  const want = plain(name);
   type Cand = { id: string; name: string; code: number; score: number; why: string };
   let cands: Cand[] = [];
   if (want.length) {
     const rows = await db.accParty.findMany({
       where: { ...base, OR: want.slice(0, 4).map((t) => ({ name: { contains: t, mode: "insensitive" as const } })) },
-      select: { id: true, name: true, code: true, isCustomer: true },
+      select: { id: true, name: true, code: true, isCustomer: true, isSupplier: true },
       take: 60,
     });
     cands = rows
       .map((r) => {
-        const s = similarity(want, tokens(r.name)) + (r.isCustomer ? 0.05 : 0) + (amountIds.has(r.id) ? 0.3 : 0);
+        const s = similarity(want, plain(r.name)) + ((d.kind === "PAYMENT" ? r.isSupplier : r.isCustomer) ? 0.05 : 0) + (amountIds.has(r.id) ? 0.3 : 0);
         return { id: r.id, name: r.name, code: r.code, score: s, why: amountIds.has(r.id) ? `شباهت نام و ${amountHits.find((h) => h.partyId === r.id)!.why}` : `شباهت نام ${faNum(Math.round(Math.min(1, s) * 100))}٪` };
       })
       .sort((a, b) => b.score - a.score)
@@ -105,6 +111,7 @@ export async function matchPayer(db: Db, d: Pick<ReceiptDraft, "printed" | "amou
 function defaultTarget(d: ReceiptDraft, ctx: ReceiptCheckContext) {
   const amount = big(d.amount);
   const inv = ctx.open.find((o) => big(o.open) === amount);
+  // قسط شخصی فقط در دریافت عادی (ctx.installments برای بقیه خالی است)
   const inst = ctx.installments.find((i) => big(i.open) === amount);
   if (inv) Object.assign(d, { target: "INVOICES", invoiceIds: [inv.id], installmentId: null });
   else if (inst) Object.assign(d, { target: "INSTALLMENT", invoiceIds: [], installmentId: inst.id });
@@ -112,8 +119,8 @@ function defaultTarget(d: ReceiptDraft, ctx: ReceiptCheckContext) {
   else Object.assign(d, { target: ctx.open.length ? "INVOICES" : "ACCOUNT", invoiceIds: [], installmentId: null });
 }
 
-export async function buildReceiptDraft(db: Db, doc: { id: string; fileHash: string | null }, x: Extracted | null): Promise<ReceiptDraft> {
-  const d = emptyReceiptDraft();
+export async function buildReceiptDraft(db: Db, doc: { id: string; fileHash: string | null }, x: Extracted | null, kind: MoneyKind = "RECEIPT"): Promise<ReceiptDraft> {
+  const d = emptyReceiptDraft(kind);
   if (!x) {
     d.date = dayValue(todayKey());
     return d;
@@ -122,7 +129,8 @@ export async function buildReceiptDraft(db: Db, doc: { id: string; fileHash: str
   const r = x.receipt;
   d.currency = rial ? "RIAL" : "TOMAN";
   d.printed = {
-    payerName: cleanPartyName(r?.payerName ?? x.seller.name),
+    payeeName: kind === "PAYMENT" ? cleanPartyName(r?.payeeName ?? x.seller.name) : null,
+    payerName: cleanPartyName(r?.payerName ?? (kind === "PAYMENT" ? null : x.seller.name)),
     payerCard: r?.payerCard ?? null,
     payerMobile: r?.payerMobile ?? (digits(x.seller.phone).length >= 10 ? digits(x.seller.phone) : null),
     destCard: r?.destCard ?? null,
@@ -134,7 +142,24 @@ export async function buildReceiptDraft(db: Db, doc: { id: string; fileHash: str
   d.trackingCode = x.docNumber;
   d.dateText = x.date;
   d.date = parsePrintedDate(x.date) ?? null;
-  d.method = r?.method && r.method !== "CASH" ? r.method : "CARD_TRANSFER";
+  d.method = r?.method && r.method !== "CASH" && !(kind === "PAYMENT" && r.method === "POS") ? r.method : "CARD_TRANSFER";
+  if (kind === "CHEQUE") {
+    const c = x.cheque;
+    d.cheque = {
+      ...emptyCheque(),
+      serialNo: c?.serialNo ? digits(c.serialNo) || c.serialNo : null,
+      sayadId: c?.sayadId ? digits(c.sayadId) : null,
+      bankName: c?.bankName ?? r?.bankName ?? null,
+      branch: c?.branch ?? null,
+      ownerName: cleanPartyName(c?.ownerName ?? x.seller.name),
+      dueText: c?.dueDate ?? x.dueDate ?? null,
+      dueDate: parsePrintedDate(c?.dueDate ?? x.dueDate ?? null),
+    };
+    // تاریخ سند = روز دریافت چک (امروز)، نه سررسید
+    d.date = dayValue(todayKey());
+    d.dateText = null;
+    d.trackingCode = null;
+  }
   Object.assign(d, await matchTreasury(db, d));
   Object.assign(d, await matchPayer(db, d));
   if (d.partyId) defaultTarget(d, await receiptContext(db, doc, d));
@@ -153,14 +178,14 @@ export async function rematchReceipt(db: Db, doc: { id: string; fileHash: string
 // ── زمینه‌ی کنترل ──────────────────────────────────────────────────────────
 
 export async function receiptContext(db: Db, doc: { id: string; fileHash: string | null }, d: ReceiptDraft): Promise<ReceiptCheckContext> {
-  const [treasuries, fileDup, trackDup] = await Promise.all([treasuryOptions(db, ["BANK", "CASH", "POS"]), fileDuplicate(db, doc), trackingDuplicate(db, d.trackingCode)]);
+  const [treasuries, fileDup, trackDup] = await Promise.all([treasuryOptions(db, ["BANK", "CASH", "POS"]), fileDuplicate(db, doc), d.kind === "CHEQUE" ? Promise.resolve([]) : trackingDuplicate(db, d.trackingCode)]);
   const duplicates: Duplicate[] = [...fileDup, ...trackDup];
   let open: ReceiptCheckContext["open"] = [];
   let installments: ReceiptCheckContext["installments"] = [];
   if (d.partyId) {
     const [inv, items] = await Promise.all([
-      openInvoicesOf(db, d.partyId, "sales"),
-      db.accOrgInstallment.findMany({
+      openInvoicesOf(db, d.partyId, d.kind === "PAYMENT" ? "purchase" : "sales"),
+      d.kind !== "RECEIPT" ? Promise.resolve([]) : db.accOrgInstallment.findMany({
         where: { contract: { partyId: d.partyId, status: "ACTIVE", org: { selfPay: true } } },
         orderBy: [{ dueDate: "asc" }, { seq: "asc" }],
         select: { id: true, seq: true, dueDate: true, amount: true, paid: true, contract: { select: { number: true, org: { select: { name: true } }, _count: { select: { items: true } } } } },
@@ -172,14 +197,23 @@ export async function receiptContext(db: Db, doc: { id: string; fileHash: string
       .map((i) => ({ id: i.id, orgName: i.contract.org.name, contract: i.contract.number, seq: i.seq, months: i.contract._count.items, dueDate: dayValue(i.dueDate), open: (i.amount - i.paid).toString() }));
     if (d.date && big(d.amount) > 0n) {
       const same = await db.accMoneyDoc.findFirst({
-        where: { kind: "RECEIPT", status: "POSTED", partyId: d.partyId, date: new Date(`${d.date}T00:00:00.000Z`), total: big(d.amount) },
+        where: { kind: d.kind === "PAYMENT" ? "PAYMENT" : "RECEIPT", status: "POSTED", partyId: d.partyId, date: new Date(`${d.date}T00:00:00.000Z`), total: big(d.amount) },
         select: { id: true, number: true },
       });
-      if (same) duplicates.push({ level: "amber", msg: `دریافت ${faNum(same.number)} از همین مشتری با همین تاریخ و مبلغ ${formatAmount(d.amount)} ثبت شده؛ تکراری نباشد`, href: `/admin/accounting/money/${same.id}` });
+      if (same && d.kind !== "CHEQUE") duplicates.push({ level: "amber", msg: `${d.kind === "PAYMENT" ? "پرداخت" : "دریافت"} ${faNum(same.number)} با همین شخص، تاریخ و مبلغ ${formatAmount(d.amount)} ثبت شده؛ تکراری نباشد`, href: `/admin/accounting/money/${same.id}` });
     }
   }
-  if (d.trackingCode) {
-    const other = await db.accSmartDoc.findFirst({ where: { id: { not: doc.id }, kind: "RECEIPT", docRef: d.trackingCode, status: { in: ["POSTED", "AWAITING"] } }, select: { id: true, number: true } });
+  // چک: همان شناسه‌ی صیادی یا همان سریال و بانک
+  const c = d.kind === "CHEQUE" ? d.cheque : null;
+  if (c && (c.sayadId || c.serialNo)) {
+    const same = await db.accCheque.findFirst({
+      where: { direction: "RECEIVED", OR: [...(c.sayadId ? [{ sayadId: c.sayadId }] : []), ...(c.serialNo ? [{ serialNo: c.serialNo, ...(c.bankName ? { bankName: c.bankName } : {}) }] : [])] },
+      select: { id: true, serialNo: true },
+    });
+    if (same) duplicates.push({ level: "red", msg: `چک ${same.serialNo} با همین ${c.sayadId ? "شناسه‌ی صیادی" : "سریال"} قبلاً ثبت شده است`, href: `/admin/accounting/cheques/${same.id}` });
+  }
+  if (d.trackingCode && d.kind !== "CHEQUE") {
+    const other = await db.accSmartDoc.findFirst({ where: { id: { not: doc.id }, kind: d.kind, docRef: d.trackingCode, status: { in: ["POSTED", "AWAITING"] } }, select: { id: true, number: true } });
     if (other) duplicates.push({ level: "red", msg: `رسیدی با همین شماره‌ی پیگیری در مدرک ${faNum(other.number)} ثبت شده است`, href: `/admin/accounting/smart/${other.id}` });
   }
   return { today: dayValue(todayKey()), treasuries, open, installments, duplicates };
@@ -190,7 +224,9 @@ export async function receiptContext(db: Db, doc: { id: string; fileHash: string
 export async function postReceipt(tx: Prisma.TransactionClient, doc: AccSmartDoc, d: ReceiptDraft, ctx: ReceiptCheckContext, actor: Actor) {
   const amount = big(d.amount);
   const date = new Date(`${d.date}T00:00:00.000Z`);
-  const desc = [`ثبت هوشمند ${faNum(doc.number)} — ${RECEIPT_METHOD_LABELS[d.method]}${d.printed.payerName ? ` از ${d.printed.payerName}` : ""}`, d.note].filter(Boolean).join(" — ");
+  const who = printedCounterparty(d);
+  const how = d.kind === "CHEQUE" ? `چک ${d.cheque?.serialNo ?? ""}` : RECEIPT_METHOD_LABELS[d.method];
+  const desc = [`ثبت هوشمند ${faNum(doc.number)} — ${how}${who ? ` ${d.kind === "PAYMENT" ? "به" : "از"} ${who}` : ""}`, d.note].filter(Boolean).join(" — ");
   if (d.target === "INSTALLMENT") {
     const inst = await tx.accOrgInstallment.findUnique({ where: { id: d.installmentId! }, select: { dueDate: true, contract: { select: { orgId: true } } } });
     if (!inst) throw new AccError("قسط پیدا نشد", 404);
@@ -202,19 +238,27 @@ export async function postReceipt(tx: Prisma.TransactionClient, doc: AccSmartDoc
     return { moneyDocId: st.moneyDocId, label: `دریافت قسط ${faNum(st.number)}` };
   }
   const allocations = d.target === "ACCOUNT" ? [] : receiptAllocations(d, ctx.open).map((a) => ({ invoiceId: a.invoiceId, amount: a.amount }));
+  const c = d.cheque;
+  const item = d.kind === "CHEQUE"
+    ? {
+        method: "CHEQUE" as const,
+        amount,
+        cheque: {
+          serialNo: c!.serialNo!,
+          sayadId: c!.sayadId,
+          bankName: c!.bankName,
+          branch: c!.branch,
+          ownerName: c!.ownerName,
+          dueDate: new Date(`${c!.dueDate}T00:00:00.000Z`),
+          note: `ثبت هوشمند ${faNum(doc.number)}`,
+        },
+      }
+    : { method: d.method, treasuryId: d.treasuryId, amount, trackingCode: d.trackingCode };
   const m = await createMoneyDoc(
     tx,
-    {
-      kind: "RECEIPT",
-      date,
-      partyId: d.partyId,
-      description: desc,
-      items: [{ method: d.method, treasuryId: d.treasuryId, amount, trackingCode: d.trackingCode }],
-      allocations,
-      sourceKey: `smart:${doc.id}`,
-    },
+    { kind: d.kind === "PAYMENT" ? "PAYMENT" : "RECEIPT", date, partyId: d.partyId, description: desc, items: [item], allocations, sourceKey: `smart:${doc.id}` },
     actor,
   );
-  return { moneyDocId: m.id, label: `دریافت ${faNum(m.number)}` };
+  return { moneyDocId: m.id, label: `${d.kind === "PAYMENT" ? "پرداخت" : "دریافت"} ${faNum(m.number)}` };
 }
 

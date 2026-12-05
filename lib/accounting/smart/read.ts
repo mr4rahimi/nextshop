@@ -46,8 +46,49 @@ export interface Extracted {
   orgName: string | null;
   period: string | null;
   people: ExtractedPerson[];
-  /** رسید واریز/کارت‌به‌کارت/پوز */
+  /** رسید واریز/کارت‌به‌کارت/پوز (و رسید پرداخت به دیگران) */
   receipt: ExtractedReceipt | null;
+  /** فاز ۳ */
+  cheque: ExtractedCheque | null;
+  expense: ExtractedExpense | null;
+  statement: ExtractedStatement | null;
+}
+
+export interface ExtractedCheque {
+  serialNo: string | null;
+  sayadId: string | null;
+  bankName: string | null;
+  branch: string | null;
+  ownerName: string | null;
+  payTo: string | null;
+  dueDate: string | null;
+}
+
+export interface ExtractedExpense {
+  /** «قبض برق»، «اجاره‌ی مغازه»، «کرایه‌ی حمل» */
+  title: string | null;
+  billId: string | null;
+  paymentId: string | null;
+  /** روی مدرک «پرداخت شد» یا رسید پرداخت است */
+  paid: boolean | null;
+}
+
+export interface ExtractedStatementRow {
+  date: string | null;
+  description: string | null;
+  refNo: string | null;
+  deposit: string | null;
+  withdrawal: string | null;
+  balance: string | null;
+}
+
+export interface ExtractedStatement {
+  accountNo: string | null;
+  cardNo: string | null;
+  owner: string | null;
+  openingBalance: string | null;
+  closingBalance: string | null;
+  rows: ExtractedStatementRow[];
 }
 
 export interface ExtractedPerson {
@@ -67,6 +108,8 @@ export interface ExtractedReceipt {
   bankName: string | null;
   time: string | null;
   method: "CARD_TRANSFER" | "BANK_TRANSFER" | "POS" | "CASH" | null;
+  /** پرداخت به دیگران: گیرنده */
+  payeeName: string | null;
 }
 
 export interface ReadInput {
@@ -108,7 +151,10 @@ Return this JSON:
  "warnings": [string],
  "orgName": string|null, "period": string|null,
  "people": [{"name": string|null, "employeeCode": string|null, "nationalId": string|null, "mobile": string|null, "amount": string|null}],
- "receipt": {"payerName": string|null, "payerCard": string|null, "payerMobile": string|null, "destCard": string|null, "destAccount": string|null, "bankName": string|null, "time": string|null, "method": "CARD_TRANSFER"|"BANK_TRANSFER"|"POS"|"CASH"|null} | null}
+ "receipt": {"payerName": string|null, "payeeName": string|null, "payerCard": string|null, "payerMobile": string|null, "destCard": string|null, "destAccount": string|null, "bankName": string|null, "time": string|null, "method": "CARD_TRANSFER"|"BANK_TRANSFER"|"POS"|"CASH"|null} | null,
+ "cheque": {"serialNo": string|null, "sayadId": string|null, "bankName": string|null, "branch": string|null, "ownerName": string|null, "payTo": string|null, "dueDate": string|null} | null,
+ "expense": {"title": string|null, "billId": string|null, "paymentId": string|null, "paid": boolean|null} | null,
+ "statement": {"accountNo": string|null, "cardNo": string|null, "owner": string|null, "openingBalance": string|null, "closingBalance": string|null, "rows": [{"date": string|null, "description": string|null, "refNo": string|null, "deposit": string|null, "withdrawal": string|null, "balance": string|null}]} | null}
 
 Rules:
 - An invoice issued TO our business by a supplier is "PURCHASE_INVOICE" (for us it is a purchase even if the paper says فاکتور فروش). "seller" is always the OTHER side (the supplier), never our business. If our business name is given, the block that matches it is the buyer.
@@ -122,7 +168,11 @@ Rules:
 - For receipts and other kinds, still fill what applies: total = the amount, docNumber = tracking/reference number, seller = the counter-party (payer or payee other than us), date, and put the essentials in "summary" in Persian. lines may be [].
 - ORG_PAYMENTS (an organisation's list of payroll deductions / instalments it paid us for its employees, e.g. «لیست کسور اقساط», «گزارش کسر از حقوق»): orgName = the organisation (the payer, not us); period = the Jalali month the deductions are for, as "YYYY/MM" (e.g. "1405/08"; convert a month name like «آبان ۱۴۰۵» to "1405/08"); people = one entry per employee row in printed order with name (full name), employeeCode (کد پرسنلی / شماره مستخدم), nationalId (کد ملی), mobile, amount (the deducted amount for that person). total = the list total if printed. lines = []. currency as printed.
 - RECEIPT (money WE received from a customer: card-to-card receipt «کارت به کارت», bank deposit slip «فیش واریز», internet/mobile bank transfer screenshot, POS slip): total = the amount transferred; docNumber = the tracking / reference number (شماره پیگیری، شماره مرجع، کد رهگیری); date = the transaction date; receipt.payerName = the sender (صاحب کارت مبدأ / واریزکننده); receipt.payerCard = source card number exactly as printed (often masked like 6037-99**-****-1234); receipt.payerMobile if printed; receipt.destCard / receipt.destAccount = destination card / account / sheba as printed; receipt.bankName = the bank of the receipt; receipt.time = "HH:MM"; receipt.method = CARD_TRANSFER for card-to-card, BANK_TRANSFER for پایا/ساتنا/حساب‌به‌حساب/deposit, POS for a card-reader slip. seller = {name: the payer}. A transfer FROM us to someone else is "PAYMENT", not RECEIPT.
-- For other kinds use "people": [] and "receipt": null.
+- PAYMENT (money WE paid to someone else — a supplier, landlord…: card-to-card / transfer receipt from our account): same "receipt" fields; receipt.payeeName = the receiver (صاحب کارت/حساب مقصد); seller = {name: the receiver}; payerCard = our source card.
+- CHEQUE (a photo of a paper cheque we received): total = cheque amount (رقمی; confirm with the amount in words); cheque.serialNo = سریال/شماره چک; cheque.sayadId = the 16-digit «شناسه صیادی» exactly; cheque.bankName / branch (شعبه); cheque.ownerName = account holder printed on the cheque (صاحب حساب); cheque.payTo = «در وجه» name; cheque.dueDate = the date written on the cheque (سررسید) as "YYYY/MM/DD". seller = {name: ownerName}.
+- EXPENSE (a bill or an expense receipt: قبض برق/آب/گاز/تلفن/اینترنت، اجاره، کرایه حمل، تعمیرات، خرید خدمات): expense.title = short Persian label of what it is for («قبض برق مغازه», «کرایه حمل»); expense.billId = شناسه قبض; expense.paymentId = شناسه پرداخت; expense.paid = true if it is a payment receipt / stamped paid, false if it is a bill still to be paid, null if unclear; total = payable amount (مبلغ قابل پرداخت / مبلغ قبض); vat = tax line if printed separately; docNumber = bill/invoice number or tracking number of the payment; date = bill or payment date; seller = the company/person paid (اداره برق، موجر…). lines: only if the document lists several separate charges worth booking separately; otherwise [].
+- BANK_STATEMENT (صورت‌حساب / گردش حساب): seller.name = bank name; statement.accountNo / cardNo / owner; statement.rows = EVERY transaction row in printed order with date as printed ("1405/09/01" or "14050901"), description (شرح), refNo (شماره پیگیری/سند/مرجع), deposit (واریز/بستانکار) or withdrawal (برداشت/بدهکار) as plain digits (one of them, the other null), balance (مانده) as printed (negative with "-"); openingBalance = مانده اول دوره / مانده قبل if printed, closingBalance = مانده پایان if printed. Do not skip rows; do not add summary rows. lines = [].
+- For other kinds use "people": [], "receipt": null, "cheque": null, "expense": null, "statement": null.
 - summary: one short Persian sentence describing the document.
 - warnings: short Persian notes about anything unclear (blurry digits, cut-off rows, a page that looks missing, handwritten corrections).`;
 
@@ -208,15 +258,56 @@ export function normalizeExtracted(raw: Record<string, unknown>): Extracted {
       return { name: s(p.name, 200), employeeCode: lat(p.employeeCode), nationalId: digits(p.nationalId, 10), mobile: digits(p.mobile, 12), amount: cleanAmount(p.amount) };
     }).filter((p) => p.amount && (p.name || p.employeeCode || p.nationalId || p.mobile)),
     receipt: normalizeReceipt(raw.receipt),
+    cheque: normalizeCheque(raw.cheque),
+    expense: normalizeExpense(raw.expense),
+    statement: normalizeStatement(raw.statement),
+  };
+}
+
+const lat = (x: unknown, max = 60) => (s(x, max) ? toLatinDigits(s(x, max)!) : null);
+
+function normalizeCheque(v: unknown): ExtractedCheque | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  return { serialNo: lat(r.serialNo, 40), sayadId: lat(r.sayadId, 30)?.replace(/\D/g, "") || null, bankName: s(r.bankName, 60), branch: s(r.branch, 100), ownerName: s(r.ownerName, 200), payTo: s(r.payTo, 200), dueDate: lat(r.dueDate, 40) };
+}
+
+function normalizeExpense(v: unknown): ExtractedExpense | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  return { title: s(r.title, 200), billId: lat(r.billId, 40), paymentId: lat(r.paymentId, 40), paid: typeof r.paid === "boolean" ? r.paid : null };
+}
+
+/** مبلغ صورت‌حساب: رقم با علامت منفی احتمالی */
+const signedAmount = (v: unknown): string | null => {
+  const t = toLatinDigits(typeof v === "number" ? String(v) : typeof v === "string" ? v : "").replace(/[,٬\s]/g, "").replace(/[−–]/g, "-");
+  const neg = /^-|^\(.*\)$|-$/.test(t);
+  const c = cleanAmount(t.replace(/[()-]/g, ""));
+  return c === null ? null : neg && c !== "0" ? `-${c}` : c;
+};
+
+function normalizeStatement(v: unknown): ExtractedStatement | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  const rows = Array.isArray(r.rows) ? r.rows : [];
+  return {
+    accountNo: lat(r.accountNo, 40),
+    cardNo: lat(r.cardNo, 40),
+    owner: s(r.owner, 200),
+    openingBalance: signedAmount(r.openingBalance),
+    closingBalance: signedAmount(r.closingBalance),
+    rows: rows.slice(0, 2000).map((x) => {
+      const w = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+      return { date: lat(w.date, 40), description: s(w.description, 300), refNo: lat(w.refNo, 60), deposit: signedAmount(w.deposit), withdrawal: signedAmount(w.withdrawal), balance: signedAmount(w.balance) };
+    }),
   };
 }
 
 function normalizeReceipt(v: unknown): ExtractedReceipt | null {
   if (!v || typeof v !== "object") return null;
   const r = v as Record<string, unknown>;
-  const lat = (x: unknown, max = 60) => (s(x, max) ? toLatinDigits(s(x, max)!) : null);
   const method = ["CARD_TRANSFER", "BANK_TRANSFER", "POS", "CASH"].includes(r.method as string) ? (r.method as ExtractedReceipt["method"]) : null;
-  return { payerName: s(r.payerName, 200), payerCard: lat(r.payerCard), payerMobile: lat(r.payerMobile, 20), destCard: lat(r.destCard), destAccount: lat(r.destAccount), bankName: s(r.bankName, 60), time: lat(r.time, 20), method };
+  return { payerName: s(r.payerName, 200), payeeName: s(r.payeeName, 200), payerCard: lat(r.payerCard), payerMobile: lat(r.payerMobile, 20), destCard: lat(r.destCard), destAccount: lat(r.destAccount), bankName: s(r.bankName, 60), time: lat(r.time, 20), method };
 }
 
 export async function readDocument(input: ReadInput): Promise<{ extracted: Extracted; usage: ReadUsage }> {

@@ -18,11 +18,16 @@ import {
   type CheckContext, type DraftLine, type Flag, type FlagLevel, type PurchaseDraft, type SmartKind, type SmartStatus,
 } from "@/lib/accounting/smart/draft";
 import {
-  checkOrgDraft, checkReceiptDraft, orgTotal,
+  checkOrgDraft, checkReceiptDraft, isMoneyKind, orgTotal,
   type OrgCheckContext, type OrgDraft, type ReceiptCheckContext, type ReceiptDraft,
 } from "@/lib/accounting/smart/draft-money";
+import {
+  checkExpenseDraft, checkStatementDraft, expenseTotal,
+  type ExpenseCheckContext, type ExpenseDraft, type StatementCheckContext, type StatementDraft,
+} from "@/lib/accounting/smart/draft-docs";
 import type { SmartApproval } from "@/lib/accounting/smart/settings";
 import { OrgForm, ReceiptForm } from "./SmartMoneyForms";
+import { ExpenseForm, StatementForm } from "./SmartDocForms";
 import AmountInput from "../AmountInput";
 import AccountPicker, { type AccountOption } from "../AccountPicker";
 import PartyPicker, { type PartyOption } from "../PartyPicker";
@@ -52,8 +57,8 @@ interface Doc {
   resultId: string | null;
   log: { at: string; by: string; action: string; detail?: string }[] | null;
 }
-type AnyDraft = PurchaseDraft | OrgDraft | ReceiptDraft;
-type AnyCtx = CheckContext | OrgCheckContext | ReceiptCheckContext;
+type AnyDraft = PurchaseDraft | OrgDraft | ReceiptDraft | ExpenseDraft | StatementDraft;
+type AnyCtx = CheckContext | OrgCheckContext | ReceiptCheckContext | ExpenseCheckContext | StatementCheckContext;
 interface View {
   doc: Doc;
   pages: { url: string; w: number; h: number }[];
@@ -61,7 +66,7 @@ interface View {
   draft: AnyDraft | null;
   ctx: AnyCtx | null;
   flags: Flag[];
-  result: { id: string; number: number | null; total: string; status: string; label: string; href: string } | null;
+  result: { id: string; number: number | null; total: string; status: string; kind: "invoice" | "money" | "recon"; label: string; href: string } | null;
   settings: { approval: SmartApproval; threshold: string; aiEnabled: boolean };
   periods?: { value: string; label: string }[];
   postPermLabel: string | null;
@@ -92,7 +97,8 @@ export default function SmartReviewClient({ id }: { id: string }) {
   const [anyDraft, setDraft] = useState<AnyDraft | null>(null);
   const [anyCtx, setCtx] = useState<AnyCtx | null>(null);
   // فاکتور خرید: همان فرم فاز ۱
-  const draft = anyDraft?.kind === "PURCHASE_INVOICE" ? anyDraft : null;
+  const draft = anyDraft?.kind === "PURCHASE_INVOICE" ? (anyDraft as PurchaseDraft) : null;
+  const money = anyDraft && isMoneyKind(anyDraft.kind) ? (anyDraft as ReceiptDraft) : null;
   const ctx = draft ? (anyCtx as CheckContext | null) : null;
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -156,7 +162,7 @@ export default function SmartReviewClient({ id }: { id: string }) {
   const editable = !!v?.can.edit && !!anyDraft;
   const patch = (fn: (d: PurchaseDraft) => PurchaseDraft) => {
     if (!editable) return;
-    setDraft((d) => (d?.kind === "PURCHASE_INVOICE" ? fn(d) : d));
+    setDraft((d) => (d?.kind === "PURCHASE_INVOICE" ? fn(d as PurchaseDraft) : d));
     dirty.current = true;
     setSaving("dirty");
   };
@@ -172,18 +178,31 @@ export default function SmartReviewClient({ id }: { id: string }) {
   const flags = useMemo(() => {
     if (!anyDraft || !anyCtx) return v?.flags ?? [];
     if (anyDraft.kind === "ORG_PAYMENTS") return checkOrgDraft(anyDraft, anyCtx as OrgCheckContext);
-    if (anyDraft.kind === "RECEIPT") return checkReceiptDraft(anyDraft, anyCtx as ReceiptCheckContext);
-    return checkDraft(anyDraft, anyCtx as CheckContext);
+    if (isMoneyKind(anyDraft.kind)) return checkReceiptDraft(anyDraft as ReceiptDraft, anyCtx as ReceiptCheckContext);
+    if (anyDraft.kind === "EXPENSE") return checkExpenseDraft(anyDraft, anyCtx as ExpenseCheckContext);
+    if (anyDraft.kind === "BANK_STATEMENT") return checkStatementDraft(anyDraft, anyCtx as StatementCheckContext);
+    return checkDraft(anyDraft as PurchaseDraft, anyCtx as CheckContext);
   }, [anyDraft, anyCtx, v?.flags]);
   const totals = useMemo(() => (draft && ctx ? draftTotals(draft, ctx.vatEnabled) : null), [draft, ctx]);
-  const liveTotal = anyDraft?.kind === "ORG_PAYMENTS" ? orgTotal(anyDraft) : anyDraft?.kind === "RECEIPT" ? big(anyDraft.amount) : totals?.total ?? null;
+  const liveTotal = anyDraft?.kind === "ORG_PAYMENTS"
+    ? orgTotal(anyDraft)
+    : money
+      ? big(money.amount)
+      : anyDraft?.kind === "EXPENSE"
+        ? expenseTotal(anyDraft, (anyCtx as ExpenseCheckContext | null)?.vatEnabled ?? false)
+        : anyDraft?.kind === "BANK_STATEMENT"
+          ? 0n
+          : totals?.total ?? null;
   const red = hasRed(flags);
   const manager = useMemo(() => {
     // همان needsManager سرور، با جمع زنده‌ی فرم — کسی که خودش تأییدکننده است مستقیم ثبت می‌کند
     if (!v || liveTotal === null || v.can.selfApprove || v.settings.approval === "ACCOUNTANT") return false;
     return v.settings.approval === "MANAGER" || liveTotal > big(v.settings.threshold);
   }, [v, liveTotal]);
-  const kindLabel = anyDraft?.kind === "PURCHASE_INVOICE" ? "فاکتور خرید" : anyDraft?.kind === "ORG_PAYMENTS" ? "دریافت از سازمان" : "دریافت";
+  const KIND_ACT: Record<string, string> = {
+    PURCHASE_INVOICE: "فاکتور خرید", ORG_PAYMENTS: "دریافت از سازمان", RECEIPT: "دریافت", PAYMENT: "پرداخت", CHEQUE: "چک دریافتی", EXPENSE: "هزینه", BANK_STATEMENT: "صورت‌حساب در تطبیق بانکی",
+  };
+  const kindLabel = KIND_ACT[anyDraft?.kind ?? ""] ?? "سند";
 
   async function act(action: string, extra: Record<string, unknown> = {}, label = action) {
     setBusy(label);
@@ -360,7 +379,7 @@ export default function SmartReviewClient({ id }: { id: string }) {
             <Card className="p-5 border-emerald-200">
               <p className="text-sm font-bold text-emerald-700 flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4" /> ثبت شد</p>
               <p className="text-xs text-gray-600 dark:text-gray-300 mt-2">
-                {v.result.label} به مبلغ {formatAmount(v.result.total)} تومان — تأیید {d.approvedByName}
+                {v.result.label}{v.result.kind === "recon" ? "" : ` به مبلغ ${formatAmount(v.result.total)} تومان`} — تأیید {d.approvedByName}
                 {d.approvedAt ? `، ${formatJalali(new Date(d.approvedAt))}` : ""}
               </p>
               <Link href={v.result.href} className={`${btn.primary} mt-3`}>دیدن {v.result.label}</Link>
@@ -570,15 +589,46 @@ export default function SmartReviewClient({ id }: { id: string }) {
             </>
           )}
 
-          {anyDraft?.kind === "RECEIPT" && anyCtx && d.status !== "QUEUED" && d.status !== "READING" && (
+          {money && anyCtx && d.status !== "QUEUED" && d.status !== "READING" && (
             <>
               <Flags flags={flags} />
               <ReceiptForm
-                d={anyDraft}
+                d={money}
                 ctx={anyCtx as ReceiptCheckContext}
                 editable={editable}
                 busy={!!busy}
                 canCreateParty={v.can.createParty}
+                onChange={replace}
+                onRematch={(nd) => void act("rematch", { draft: nd }, "rematch")}
+              />
+            </>
+          )}
+
+          {anyDraft?.kind === "EXPENSE" && anyCtx && d.status !== "QUEUED" && d.status !== "READING" && (
+            <>
+              <Flags flags={flags} />
+              <ExpenseForm
+                d={anyDraft}
+                ctx={anyCtx as ExpenseCheckContext}
+                flags={flags}
+                editable={editable}
+                busy={!!busy}
+                canCreateParty={v.can.createParty}
+                onChange={replace}
+                onRematch={(nd) => void act("rematch", { draft: nd }, "rematch")}
+              />
+            </>
+          )}
+
+          {anyDraft?.kind === "BANK_STATEMENT" && anyCtx && d.status !== "QUEUED" && d.status !== "READING" && (
+            <>
+              <Flags flags={flags} />
+              <StatementForm
+                d={anyDraft}
+                ctx={anyCtx as StatementCheckContext}
+                flags={flags}
+                editable={editable}
+                busy={!!busy}
                 onChange={replace}
                 onRematch={(nd) => void act("rematch", { draft: nd }, "rematch")}
               />

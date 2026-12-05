@@ -62,3 +62,38 @@ ok(js(receiptAllocations({ ...rd, invoiceIds: ["i2"] }, ctxR.open)) === js([{ in
 ok(checkReceiptDraft({ ...rd, treasuryId: "c" }, ctxR).some((x) => x.level === "red" && x.field === "treasury"), "کارت به کارت روی صندوق نقد قرمز");
 ok(checkReceiptDraft({ ...rd, target: "INSTALLMENT" }, ctxR).some((x) => x.level === "red" && x.field === "target"), "قسط انتخاب‌نشده قرمز");
 ok(sanitizeReceiptDraft({ method: "WALLET", trackingCode: "۱۲۳۴" }).method === "CARD_TRANSFER" && sanitizeReceiptDraft({ trackingCode: "۱۲۳۴" }).trackingCode === "1234", "پاک‌سازی رسید");
+
+// ── فاز ۳: پرداخت، چک، هزینه، صورت‌حساب ──
+import { balanceBreaks, checkExpenseDraft, checkStatementDraft, emptyExpenseDraft, emptyStatementDraft, expenseTotal, sanitizeStatementDraft } from "@/lib/accounting/smart/draft-docs";
+import { statementDate } from "@/lib/accounting/smart/statement";
+const pd = { ...rd, ...emptyReceiptDraft("PAYMENT"), partyId: "p", partyName: "پخش", partyMatch: "manual" as const, date: "2026-12-01", amount: "700", trackingCode: "99", treasuryId: "b" };
+ok(!checkReceiptDraft(pd, ctxR).some((x) => x.level === "red"), "پرداخت سالم بی قرمز");
+ok(sanitizeReceiptDraft({ ...pd, target: "INSTALLMENT" }).target !== "INSTALLMENT", "پرداخت قسط ندارد");
+const cd = { ...emptyReceiptDraft("CHEQUE"), partyId: "p", partyName: "علی", partyMatch: "manual" as const, date: "2026-12-01", amount: "700" };
+f = checkReceiptDraft(cd, ctxR);
+ok(f.some((x) => x.level === "red" && x.msg.includes("سررسید")) && f.some((x) => x.level === "red" && x.msg.includes("شماره")), "چک بی سریال و سررسید قرمز");
+f = checkReceiptDraft({ ...cd, cheque: { ...cd.cheque!, serialNo: "123", dueDate: "2027-01-01", sayadId: "123" } }, ctxR);
+ok(f.some((x) => x.level === "red" && x.msg.includes("صیادی")), "صیادی کوتاه قرمز");
+f = checkReceiptDraft({ ...cd, cheque: { ...cd.cheque!, serialNo: "123", dueDate: "2027-01-01", sayadId: "1234567890123456" } }, ctxR);
+ok(!f.some((x) => x.level === "red"), "چک کامل بی قرمز (بی بانک)");
+const ctxE = { today: "2026-12-05", vatEnabled: false, treasuries: ctxR.treasuries, accounts: { a1: { name: "آب و برق", ok: true, why: null, needsParty: false }, a2: { name: "بانک", ok: false, why: "سرفصل هزینه نیست", needsParty: false } }, duplicates: [] };
+const ed = { ...emptyExpenseDraft(), date: "2026-12-01", treasuryId: "b", printedTotal: "1500", lines: [{ key: "e1", description: "برق", amount: "1500", accountId: "a1", accountName: "آب و برق", suggested: "history" as const }] };
+ok(!checkExpenseDraft(ed, ctxE).some((x) => x.level === "red"), "هزینه‌ی سالم بی قرمز");
+ok(checkExpenseDraft({ ...ed, lines: [{ ...ed.lines[0], accountId: "a2" }] }, ctxE).some((x) => x.level === "red"), "حساب غیرهزینه قرمز");
+ok(checkExpenseDraft({ ...ed, paid: false }, ctxE).some((x) => x.level === "red" && x.field === "party"), "نسیه بی طرف حساب قرمز");
+ok(checkExpenseDraft({ ...ed, treasuryId: "c" }, ctxE).some((x) => x.level === "red" && x.field === "treasury"), "کارت از صندوق قرمز");
+ok(checkExpenseDraft({ ...ed, printedTotal: "1600" }, ctxE).some((x) => x.level === "red" && x.field === "total"), "اختلاف جمع هزینه قرمز");
+ok(expenseTotal({ ...ed, vatAmount: "100" }, true) === 1600n && expenseTotal({ ...ed, vatAmount: "100" }, false) === 1500n, "جمع هزینه با/بی ارزش افزوده");
+ok(statementDate("14050910") === "2026-12-01" && statementDate("05/09/10 12:30") === "2026-12-01" && statementDate("1405/09/10") === "2026-12-01", "تاریخ صورت‌حساب");
+const ctxS = { today: "2026-12-05", treasuries: ctxR.treasuries, openRecon: null, lastClosed: null, duplicates: [] };
+const sd = { ...emptyStatementDraft(), treasuryId: "b", openingBalance: "1000", closingBalance: "1300", rows: [
+  { key: "s1", date: "2026-12-01", dateText: null, description: "واریز", refNo: "1", amount: "500", balance: "1500" },
+  { key: "s2", date: "2026-12-02", dateText: null, description: "برداشت", refNo: "2", amount: "-200", balance: "1300" },
+] };
+f = checkStatementDraft(sd, ctxS);
+ok(!f.some((x) => x.level === "red") && f.some((x) => x.level === "green"), "صورت‌حساب سالم سبز");
+ok(balanceBreaks({ ...sd, rows: [sd.rows[0], { ...sd.rows[1], amount: "-300" }] }).length === 1, "شکست زنجیره‌ی مانده");
+ok(checkStatementDraft({ ...sd, closingBalance: "1400" }, ctxS).some((x) => x.level === "red" && x.field === "total"), "مانده‌ی آخر نمی‌خواند قرمز");
+ok(checkStatementDraft(sd, { ...ctxS, openRecon: { id: "r", rows: 4, fromDate: "2026-11-01", statementDate: "2026-11-30" } }).some((x) => x.level === "red" && x.field === "recon"), "تطبیق باز با ردیف قرمز");
+ok(checkStatementDraft(sd, { ...ctxS, lastClosed: { statementDate: "2026-12-10", closingBalance: "0" } }).some((x) => x.level === "red" && x.field === "recon"), "پیش از تطبیق بسته قرمز");
+ok(sanitizeStatementDraft({ rows: [{ amount: "-۲۰۰", date: "2026-12-01" }] }).rows[0].amount === "-200", "پاک‌سازی مبلغ منفی");

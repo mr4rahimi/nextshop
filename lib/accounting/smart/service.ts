@@ -23,9 +23,15 @@ import {
   SMART_KIND_LABELS, type CheckContext, type Flag, type PurchaseDraft, type SmartKind, type SmartStatus,
 } from "./draft";
 import {
-  checkOrgDraft, checkReceiptDraft, emptyReceiptDraft, orgTotal, sanitizeOrgDraft, sanitizeReceiptDraft,
+  checkOrgDraft, checkReceiptDraft, emptyReceiptDraft, isMoneyKind, orgTotal, sanitizeOrgDraft, sanitizeReceiptDraft,
   type OrgCheckContext, type OrgDraft, type ReceiptCheckContext, type ReceiptDraft,
 } from "./draft-money";
+import {
+  checkExpenseDraft, checkStatementDraft, expenseTotal, sanitizeExpenseDraft, sanitizeStatementDraft, statementRows,
+  type ExpenseCheckContext, type ExpenseDraft, type StatementCheckContext, type StatementDraft,
+} from "./draft-docs";
+import { buildExpenseDraft, expenseContext, postExpense, rematchExpense } from "./expense";
+import { buildStatementDraft, postStatement, rematchStatement, statementContext } from "./statement";
 import { isImageName, isPdfName, isSheetName, MAX_PAGES, pageDataUrls, savePage, sha256, sheetText, type PageRef } from "./files";
 import { buildPurchaseDraft, checkContext, learn, matchLines, matchParty, refNote } from "./match";
 import { buildOrgDraft, orgContext, postOrg, recentPeriods, rematchOrg } from "./org";
@@ -39,21 +45,28 @@ export const SMART_DOC_TYPE = "AccSmartDoc";
 
 // ── نوع‌ها ────────────────────────────────────────────────────────────────
 
-type AnyDraft = PurchaseDraft | OrgDraft | ReceiptDraft;
-type AnyContext = CheckContext | OrgCheckContext | ReceiptCheckContext;
+type AnyDraft = PurchaseDraft | OrgDraft | ReceiptDraft | ExpenseDraft | StatementDraft;
+type AnyContext = CheckContext | OrgCheckContext | ReceiptCheckContext | ExpenseCheckContext | StatementCheckContext;
 
 /** مجوز ثبت هر نوع (علاوه بر `ACC_SMART`) */
 const POST_PERM: Partial<Record<SmartKind, { perm: string; label: string }>> = {
   PURCHASE_INVOICE: { perm: "ACC_PURCHASE", label: "فاکتور خرید" },
   ORG_PAYMENTS: { perm: "ACC_TREASURY", label: "خزانه‌داری (دریافت و پرداخت)" },
   RECEIPT: { perm: "ACC_TREASURY", label: "خزانه‌داری (دریافت و پرداخت)" },
+  PAYMENT: { perm: "ACC_TREASURY", label: "خزانه‌داری (دریافت و پرداخت)" },
+  CHEQUE: { perm: "ACC_TREASURY", label: "خزانه‌داری (دریافت و پرداخت)" },
+  EXPENSE: { perm: "ACC_EXPENSE", label: "هزینه‌ها" },
+  BANK_STATEMENT: { perm: "ACC_TREASURY", label: "خزانه‌داری (دریافت و پرداخت)" },
 };
 
 function sanitizeFor(kind: string | null, raw: unknown): AnyDraft | null {
   if (!raw) return null;
   if (kind === "PURCHASE_INVOICE") return sanitizeDraft(raw);
   if (kind === "ORG_PAYMENTS") return sanitizeOrgDraft(raw);
-  if (kind === "RECEIPT") return sanitizeReceiptDraft(raw);
+  // نوع پیش‌نویس همیشه همان نوع مدرک است (دریافت / پرداخت / چک یک قالب دارند)
+  if (isMoneyKind(kind)) return sanitizeReceiptDraft({ ...(raw as object), kind });
+  if (kind === "EXPENSE") return sanitizeExpenseDraft(raw);
+  if (kind === "BANK_STATEMENT") return sanitizeStatementDraft(raw);
   return null;
 }
 
@@ -65,7 +78,9 @@ async function buildFor(kind: SmartKind, doc: AccSmartDoc, x: Extracted | null):
     return buildPurchaseDraft(prisma, x, acc?.vatRateBp ?? 1000);
   }
   if (kind === "ORG_PAYMENTS") return (await buildOrgDraft(prisma, doc, x)).draft;
-  if (kind === "RECEIPT") return x ? buildReceiptDraft(prisma, doc, x) : emptyReceiptDraft();
+  if (isMoneyKind(kind)) return x ? buildReceiptDraft(prisma, doc, x, kind) : emptyReceiptDraft(kind);
+  if (kind === "EXPENSE") return buildExpenseDraft(prisma, x);
+  if (kind === "BANK_STATEMENT") return buildStatementDraft(prisma, x);
   return null;
 }
 
@@ -74,12 +89,23 @@ async function contextFor(doc: AccSmartDoc, d: AnyDraft, s: SmartSettings): Prom
     const ctx = await orgContext(prisma, doc, d);
     return { ctx, flags: checkOrgDraft(d, ctx), total: orgTotal(d) };
   }
-  if (d.kind === "RECEIPT") {
-    const ctx = await receiptContext(prisma, doc, d);
-    return { ctx, flags: checkReceiptDraft(d, ctx), total: big(d.amount) };
+  if (isMoneyKind(d.kind)) {
+    const r = d as ReceiptDraft;
+    const ctx = await receiptContext(prisma, doc, r);
+    return { ctx, flags: checkReceiptDraft(r, ctx), total: big(r.amount) };
   }
-  const ctx = await checkContext(prisma, doc, d, s);
-  return { ctx, flags: checkDraft(d, ctx), total: draftTotals(d, ctx.vatEnabled).total };
+  if (d.kind === "EXPENSE") {
+    const ctx = await expenseContext(prisma, doc, d);
+    return { ctx, flags: checkExpenseDraft(d, ctx), total: expenseTotal(d, ctx.vatEnabled) };
+  }
+  if (d.kind === "BANK_STATEMENT") {
+    // مبلغ تأیید مدیر برای صورت‌حساب معنا ندارد (سندی نمی‌سازد، فقط ردیف تطبیق)
+    const ctx = await statementContext(prisma, doc, d);
+    return { ctx, flags: checkStatementDraft(d, ctx), total: 0n };
+  }
+  const p = d as PurchaseDraft;
+  const ctx = await checkContext(prisma, doc, p, s);
+  return { ctx, flags: checkDraft(p, ctx), total: draftTotals(p, ctx.vatEnabled).total };
 }
 
 // ── تنظیمات ───────────────────────────────────────────────────────────────
@@ -281,7 +307,7 @@ async function readDoc(id: string) {
     });
     const kind: SmartKind = hint ?? extracted.kind;
     const draft = await buildFor(kind, doc, extracted);
-    const count = kind === "ORG_PAYMENTS" ? `${faNum(extracted.people.length)} نفر` : kind === "PURCHASE_INVOICE" ? `${faNum(extracted.lines.length)} ردیف` : extracted.total ? `${formatAmount(extracted.total)} ${extracted.currency === "RIAL" ? "ریال" : "تومان"}` : "";
+    const count = kind === "ORG_PAYMENTS" ? `${faNum(extracted.people.length)} نفر` : kind === "BANK_STATEMENT" ? `${faNum(extracted.statement?.rows.length ?? 0)} ردیف` : kind === "PURCHASE_INVOICE" ? `${faNum(extracted.lines.length)} ردیف` : extracted.total ? `${formatAmount(extracted.total)} ${extracted.currency === "RIAL" ? "ریال" : "تومان"}` : "";
     await prisma.accSmartDoc.update({
       where: { id },
       data: {
@@ -306,15 +332,20 @@ async function readDoc(id: string) {
 
 function summaryOf(d: AnyDraft | null): Pick<Prisma.AccSmartDocUpdateInput, "partyId" | "docRef" | "docDate" | "total"> {
   if (!d) return {};
+  if (d.kind === "BANK_STATEMENT") {
+    const rows = statementRows(d);
+    const last = rows.map((r) => r.date).filter(Boolean).sort().pop();
+    return { partyId: null, docRef: d.printed.accountNo || d.printed.cardNo || null, docDate: last ? new Date(`${last}T00:00:00.000Z`) : null, total: null };
+  }
   const docDate = d.date ? new Date(`${d.date}T00:00:00.000Z`) : null;
   if (d.kind === "ORG_PAYMENTS") return { partyId: null, docRef: d.trackingCode?.trim() || null, docDate, total: orgTotal(d) || null };
-  if (d.kind === "RECEIPT") return { partyId: d.partyId, docRef: d.trackingCode?.trim() || null, docDate, total: big(d.amount) || null };
-  return {
-    partyId: d.partyId,
-    docRef: d.docRef?.trim() || null,
-    docDate: d.date ? new Date(`${d.date}T00:00:00.000Z`) : null,
-    total: d.printedTotal ? big(d.printedTotal) : null,
-  };
+  if (isMoneyKind(d.kind)) {
+    const r = d as ReceiptDraft;
+    return { partyId: r.partyId, docRef: (r.kind === "CHEQUE" ? r.cheque?.serialNo : r.trackingCode)?.trim() || null, docDate, total: big(r.amount) || null };
+  }
+  if (d.kind === "EXPENSE") return { partyId: d.partyId, docRef: d.docRef?.trim() || d.printed.billId || null, docDate, total: expenseTotal(d, true) || null };
+  const p = d as PurchaseDraft;
+  return { partyId: p.partyId, docRef: p.docRef?.trim() || null, docDate, total: p.printedTotal ? big(p.printedTotal) : null };
 }
 
 // ── خواندن برای صفحه ──────────────────────────────────────────────────────
@@ -327,7 +358,8 @@ export async function smartDocView(id: string, access: StaffAccess) {
   const ctx = checked?.ctx ?? null;
   const flags = checked?.flags ?? [];
   const [files, result] = await Promise.all([
-    listAttachments(prisma, (doc.resultType ?? SMART_DOC_TYPE) as "AccSmartDoc", doc.resultId ?? doc.id),
+    // تطبیق بانکی پیوست نمی‌گیرد؛ فایل صورت‌حساب روی خود مدرک می‌ماند
+    doc.resultType && doc.resultId && doc.resultType !== "AccBankRecon" ? listAttachments(prisma, doc.resultType as "AccSmartDoc", doc.resultId) : listAttachments(prisma, SMART_DOC_TYPE, doc.id),
     resultOf(doc),
   ]);
   const pages = Array.isArray(doc.pages) ? (doc.pages as unknown as PageRef[]) : [];
@@ -351,7 +383,7 @@ export async function smartDocView(id: string, access: StaffAccess) {
       post: !!post && can(access, post.perm),
       approve: can(access, "ACC_APPROVE") && doc.status === "AWAITING" && !isSubmitter,
       selfApprove: can(access, "ACC_APPROVE"),
-      createParty: can(access, "ACC_PARTY_MANAGE") || can(access, doc.kind === "PURCHASE_INVOICE" ? "ACC_PURCHASE" : "ACC_TREASURY"),
+      createParty: can(access, "ACC_PARTY_MANAGE") || can(access, doc.kind === "PURCHASE_INVOICE" ? "ACC_PURCHASE" : doc.kind === "EXPENSE" ? "ACC_EXPENSE" : "ACC_TREASURY"),
       createItem: can(access, "ACC_INVENTORY") || can(access, "ACC_PURCHASE"),
     },
   };
@@ -365,8 +397,13 @@ async function resultOf(doc: AccSmartDoc) {
     return r ? { ...r, kind: "invoice" as const, label: `فاکتور خرید ${faNum(r.number ?? 0)}`, href: `/admin/accounting/invoices/${r.id}` } : null;
   }
   if (doc.resultType === "AccMoneyDoc") {
-    const r = await prisma.accMoneyDoc.findUnique({ where: { id: doc.resultId }, select: { id: true, number: true, total: true, status: true } });
-    return r ? { ...r, kind: "money" as const, label: `دریافت ${faNum(r.number)}`, href: `/admin/accounting/money/${r.id}` } : null;
+    const r = await prisma.accMoneyDoc.findUnique({ where: { id: doc.resultId }, select: { id: true, number: true, total: true, status: true, kind: true } });
+    const what: Record<string, string> = { RECEIPT: "دریافت", PAYMENT: "پرداخت", EXPENSE: "هزینه" };
+    return r ? { id: r.id, number: r.number, total: r.total, status: r.status, kind: "money" as const, label: `${what[r.kind] ?? "سند"} ${faNum(r.number)}`, href: `/admin/accounting/money/${r.id}` } : null;
+  }
+  if (doc.resultType === "AccBankRecon") {
+    const r = await prisma.accBankRecon.findUnique({ where: { id: doc.resultId }, select: { id: true, status: true, closingBalance: true, treasury: { select: { name: true } } } });
+    return r ? { id: r.id, number: null, total: r.closingBalance, status: r.status, kind: "recon" as const, label: `تطبیق بانکی ${r.treasury.name}`, href: `/admin/accounting/treasury/reconcile/${r.id}` } : null;
   }
   return null;
 }
@@ -437,7 +474,9 @@ export async function rematch(id: string, raw: unknown, actor: Actor) {
   const doc = await findDoc(prisma, id);
   if (doc.status !== "READY") throw new AccError("این مدرک دیگر ویرایش نمی‌شود", 409);
   if (doc.kind === "ORG_PAYMENTS") return saveSmartDraft(id, await rematchOrg(prisma, doc, sanitizeOrgDraft(raw)), actor);
-  if (doc.kind === "RECEIPT") return saveSmartDraft(id, await rematchReceipt(prisma, doc, sanitizeReceiptDraft(raw)), actor);
+  if (isMoneyKind(doc.kind)) return saveSmartDraft(id, await rematchReceipt(prisma, doc, sanitizeReceiptDraft({ ...(raw as object), kind: doc.kind })), actor);
+  if (doc.kind === "EXPENSE") return saveSmartDraft(id, await rematchExpense(prisma, sanitizeExpenseDraft(raw)), actor);
+  if (doc.kind === "BANK_STATEMENT") return saveSmartDraft(id, await rematchStatement(prisma, sanitizeStatementDraft(raw)), actor);
   const d = sanitizeDraft(raw);
   if (!d.partyId || d.partyMatch === null) Object.assign(d, await matchParty(prisma, d.printed));
   const keep = d.lines.map((l) => l.match === "manual" || l.match === "new" || !!l.accountId);
@@ -545,7 +584,7 @@ async function assertReady(doc: AccSmartDoc, s: SmartSettings): Promise<Ready> {
 }
 
 export interface PostResult {
-  resultType: "AccInvoice" | "AccMoneyDoc";
+  resultType: "AccInvoice" | "AccMoneyDoc" | "AccBankRecon";
   resultId: string;
   label: string;
 }
@@ -556,9 +595,16 @@ async function postDoc(tx: Tx, doc: AccSmartDoc, r: Ready, actor: Actor): Promis
     const inv = await postInvoice(tx, doc, r.draft, actor);
     return { resultType: "AccInvoice", resultId: inv.id, label: `فاکتور خرید ${faNum(inv.number ?? 0)}` };
   }
+  if (r.draft.kind === "BANK_STATEMENT") {
+    // تطبیق پیوست نمی‌گیرد: فایل روی همین مدرک می‌ماند و از صفحه‌ی ثبت هوشمند دیده می‌شود
+    const out = await postStatement(tx, r.draft, actor);
+    return { resultType: "AccBankRecon", resultId: out.reconId, label: out.label };
+  }
   const out = r.draft.kind === "ORG_PAYMENTS"
     ? await postOrg(tx, doc, r.draft, r.ctx as OrgCheckContext, actor)
-    : await postReceipt(tx, doc, r.draft, r.ctx as ReceiptCheckContext, actor);
+    : r.draft.kind === "EXPENSE"
+      ? await postExpense(tx, doc, r.draft, r.ctx as ExpenseCheckContext, actor)
+      : await postReceipt(tx, doc, r.draft as ReceiptDraft, r.ctx as ReceiptCheckContext, actor);
   await tx.accAttachment.updateMany({ where: { docType: SMART_DOC_TYPE, docId: doc.id, deletedAt: null }, data: { docType: "AccMoneyDoc", docId: out.moneyDocId } });
   return { resultType: "AccMoneyDoc", resultId: out.moneyDocId, label: out.label };
 }

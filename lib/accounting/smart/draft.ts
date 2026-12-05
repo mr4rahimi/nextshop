@@ -26,7 +26,7 @@ export const SMART_KIND_LABELS: Record<SmartKind, string> = {
 };
 
 /** نوع‌هایی که ثبتشان ساخته شده — بقیه در فازهای بعد (سند بخش «فازها») */
-export const READY_KINDS: SmartKind[] = ["PURCHASE_INVOICE", "ORG_PAYMENTS", "RECEIPT"];
+export const READY_KINDS: SmartKind[] = ["PURCHASE_INVOICE", "ORG_PAYMENTS", "RECEIPT", "PAYMENT", "CHEQUE", "EXPENSE", "BANK_STATEMENT"];
 
 export const isSmartKind = (v: unknown): v is SmartKind => typeof v === "string" && v in SMART_KIND_LABELS;
 

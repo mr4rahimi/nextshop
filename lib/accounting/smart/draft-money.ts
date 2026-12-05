@@ -227,7 +227,14 @@ export function checkOrgDraft(d: OrgDraft, ctx: OrgCheckContext): Flag[] {
   return flags;
 }
 
-// ── رسید دریافت از مشتری ─────────────────────────────────────────────────
+// ── رسید دریافت از مشتری / پرداخت به دیگران / چک دریافتی ─────────────────
+//
+// هر سه یک «سند دریافت/پرداخت» با یک طرف حساب و یک مبلغ‌اند؛ فقط جهت و روش فرق دارد:
+// RECEIPT ← دریافت (فاکتور فروش، قسط شخصی، علی‌الحساب)، PAYMENT ← پرداخت (فاکتور خرید، علی‌الحساب)،
+// CHEQUE ← دریافت با چک (بی خزانه؛ چک «نزد ما» ساخته می‌شود؛ فاکتور فروش یا علی‌الحساب).
+
+export type MoneyKind = "RECEIPT" | "PAYMENT" | "CHEQUE";
+export const isMoneyKind = (k: unknown): k is MoneyKind => k === "RECEIPT" || k === "PAYMENT" || k === "CHEQUE";
 
 export type ReceiptMethod = "CARD_TRANSFER" | "BANK_TRANSFER" | "POS" | "CASH";
 export const RECEIPT_METHODS: ReceiptMethod[] = ["CARD_TRANSFER", "BANK_TRANSFER", "POS", "CASH"];
@@ -242,10 +249,27 @@ const METHOD_KINDS: Record<ReceiptMethod, string[]> = { CARD_TRANSFER: ["BANK"],
 
 export type ReceiptTarget = "INVOICES" | "INSTALLMENT" | "ACCOUNT";
 
+export interface ChequeFields {
+  serialNo: string | null;
+  /** شناسه‌ی صیادی ۱۶ رقمی */
+  sayadId: string | null;
+  bankName: string | null;
+  branch: string | null;
+  /** صاحب حساب چک */
+  ownerName: string | null;
+  /** «YYYY-MM-DD» */
+  dueDate: string | null;
+  dueText: string | null;
+}
+
 export interface ReceiptDraft {
-  kind: "RECEIPT";
+  kind: MoneyKind;
   currency: "TOMAN" | "RIAL";
+  /** فقط CHEQUE */
+  cheque: ChequeFields | null;
   printed: {
+    /** پرداخت: گیرنده (طرف حساب)؛ دریافت: واریزکننده */
+    payeeName?: string | null;
     payerName: string | null;
     payerCard: string | null;
     payerMobile: string | null;
@@ -275,17 +299,20 @@ export interface ReceiptDraft {
 export interface ReceiptCheckContext {
   today: string;
   treasuries: TreasuryOption[];
-  /** فاکتورهای فروش باز همین مشتری (قدیمی‌ترین اول) */
+  /** فاکتورهای باز همین شخص — دریافت: فروش، پرداخت: خرید (قدیمی‌ترین اول) */
   open: { id: string; number: number | null; date: string; total: string; open: string }[];
   /** قسط‌های باز اقساط شخصی همین مشتری */
   installments: { id: string; orgName: string; contract: number; seq: number; months: number; dueDate: string; open: string }[];
   duplicates: Duplicate[];
 }
 
-export function emptyReceiptDraft(): ReceiptDraft {
+export const emptyCheque = (): ChequeFields => ({ serialNo: null, sayadId: null, bankName: null, branch: null, ownerName: null, dueDate: null, dueText: null });
+
+export function emptyReceiptDraft(kind: MoneyKind = "RECEIPT"): ReceiptDraft {
   return {
-    kind: "RECEIPT",
+    kind,
     currency: "TOMAN",
+    cheque: kind === "CHEQUE" ? emptyCheque() : null,
     printed: { payerName: null, payerCard: null, payerMobile: null, destCard: null, destAccount: null, bankName: null, time: null },
     partyId: null,
     partyName: null,
@@ -307,10 +334,17 @@ export function emptyReceiptDraft(): ReceiptDraft {
 export function sanitizeReceiptDraft(raw: unknown): ReceiptDraft {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const p = (r.printed && typeof r.printed === "object" ? r.printed : {}) as Record<string, unknown>;
+  const kind: MoneyKind = isMoneyKind(r.kind) ? r.kind : "RECEIPT";
+  const c = (r.cheque && typeof r.cheque === "object" ? r.cheque : {}) as Record<string, unknown>;
+  const lat = (v: unknown, max: number) => (str(v, max) ? toLatinDigits(str(v, max)!).replace(/[\s-]/g, "") : null);
   return {
-    kind: "RECEIPT",
+    kind,
     currency: r.currency === "RIAL" ? "RIAL" : "TOMAN",
+    cheque: kind === "CHEQUE"
+      ? { serialNo: lat(c.serialNo, 40), sayadId: lat(c.sayadId, 20), bankName: str(c.bankName, 60), branch: str(c.branch, 100), ownerName: str(c.ownerName, 200), dueDate: day(c.dueDate), dueText: str(c.dueText, 40) }
+      : null,
     printed: {
+      payeeName: str(p.payeeName, 200),
       payerName: str(p.payerName, 200),
       payerCard: str(p.payerCard, 40),
       payerMobile: str(p.payerMobile, 20),
@@ -330,7 +364,9 @@ export function sanitizeReceiptDraft(raw: unknown): ReceiptDraft {
     method: oneOf(r.method, RECEIPT_METHODS) ?? "CARD_TRANSFER",
     treasuryId: str(r.treasuryId, 40),
     treasuryMatch: oneOf(r.treasuryMatch, ["card", "only", "manual"] as const),
-    target: oneOf(r.target, ["INVOICES", "INSTALLMENT", "ACCOUNT"] as const) ?? "INVOICES",
+    // پرداخت قسط شخصی ندارد
+    // قسط شخصی فقط با واریز/کارتخوان/نقد (createSettlement به خزانه می‌نشیند) — نه پرداخت، نه چک
+    target: (kind !== "RECEIPT" ? oneOf(r.target, ["INVOICES", "ACCOUNT"] as const) : oneOf(r.target, ["INVOICES", "INSTALLMENT", "ACCOUNT"] as const)) ?? "INVOICES",
     invoiceIds: Array.isArray(r.invoiceIds) ? [...new Set(r.invoiceIds.filter((x): x is string => typeof x === "string" && x.length <= 40))].slice(0, 50) : [],
     installmentId: str(r.installmentId, 40),
     note: str(r.note, 500),
@@ -351,22 +387,44 @@ export function receiptAllocations(d: ReceiptDraft, open: ReceiptCheckContext["o
   return out;
 }
 
+/** نام طرف حساب روی مدرک */
+export const printedCounterparty = (d: ReceiptDraft) => (d.kind === "PAYMENT" ? d.printed.payeeName : d.kind === "CHEQUE" ? d.cheque?.ownerName ?? d.printed.payerName : d.printed.payerName) ?? null;
+
 export function checkReceiptDraft(d: ReceiptDraft, ctx: ReceiptCheckContext): Flag[] {
   const flags: Flag[] = [];
   const amount = big(d.amount);
-  if (!d.partyId) flags.push({ level: "red", field: "party", msg: d.printed.payerName ? `واریزکننده‌ی «${d.printed.payerName}» در اشخاص پیدا نشد؛ مشتری را انتخاب کنید` : "از چه کسی دریافت شد؟ مشتری را انتخاب کنید" });
-  else if (d.partyMatch === "name") flags.push({ level: "amber", field: "party", msg: `مشتری فقط از روی نام پیدا شد («${d.partyName}»)؛ مطمئن شوید` });
-  else if (d.partyMatch === "amount") flags.push({ level: "amber", field: "party", msg: `مشتری از روی مبلغ (فاکتور یا قسط باز با همین مبلغ) پیشنهاد شد («${d.partyName}»)؛ مطمئن شوید` });
-  if (!d.date) flags.push({ level: "red", field: "date", msg: "تاریخ واریز را وارد کنید" });
-  else if (d.date > ctx.today) flags.push({ level: "amber", field: "date", msg: "تاریخ واریز بعد از امروز است" });
-  if (amount <= 0n) flags.push({ level: "red", field: "total", msg: "مبلغ واریز را وارد کنید" });
+  const who = d.kind === "PAYMENT" ? "گیرنده" : d.kind === "CHEQUE" ? "صاحب چک" : "واریزکننده";
+  const role = d.kind === "PAYMENT" ? "طرف حساب" : "مشتری";
+  const printedName = printedCounterparty(d);
+  if (!d.partyId) flags.push({ level: "red", field: "party", msg: printedName ? `${who}ی «${printedName}» در اشخاص پیدا نشد؛ ${role} را انتخاب کنید` : d.kind === "PAYMENT" ? "به چه کسی پرداخت شد؟ طرف حساب را انتخاب کنید" : "از چه کسی دریافت شد؟ مشتری را انتخاب کنید" });
+  else if (d.partyMatch === "name") flags.push({ level: "amber", field: "party", msg: `${role} فقط از روی نام پیدا شد («${d.partyName}»)؛ مطمئن شوید` });
+  else if (d.partyMatch === "amount") flags.push({ level: "amber", field: "party", msg: `${role} از روی مبلغ (فاکتور یا قسط باز با همین مبلغ) پیشنهاد شد («${d.partyName}»)؛ مطمئن شوید` });
+  const when = d.kind === "PAYMENT" ? "پرداخت" : d.kind === "CHEQUE" ? "دریافت چک" : "واریز";
+  if (!d.date) flags.push({ level: "red", field: "date", msg: `تاریخ ${when} را وارد کنید` });
+  else if (d.date > ctx.today) flags.push({ level: "amber", field: "date", msg: `تاریخ ${when} بعد از امروز است` });
+  if (amount <= 0n) flags.push({ level: "red", field: "total", msg: d.kind === "CHEQUE" ? "مبلغ چک را وارد کنید" : `مبلغ ${when} را وارد کنید` });
+  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg });
+  if (d.kind === "CHEQUE") {
+    const c = d.cheque ?? emptyCheque();
+    if (!c.serialNo) flags.push({ level: "red", field: "cheque", msg: "شماره‌ی سریال چک را وارد کنید" });
+    if (!c.dueDate) flags.push({ level: "red", field: "cheque", msg: "تاریخ سررسید چک را وارد کنید" });
+    else if (c.dueDate < ctx.today) flags.push({ level: "amber", field: "cheque", msg: "سررسید چک گذشته است" });
+    if (!c.sayadId) flags.push({ level: "amber", field: "cheque", msg: "شناسه‌ی صیادی (۱۶ رقم) خوانده نشد" });
+    else if (!/^\d{16}$/.test(c.sayadId)) flags.push({ level: "red", field: "cheque", msg: "شناسه‌ی صیادی باید ۱۶ رقم باشد" });
+    return [...flags, ...targetFlags(d, ctx, amount)];
+  }
   if (!d.trackingCode && d.method !== "CASH") flags.push({ level: "amber", field: "docRef", msg: "شماره‌ی پیگیری خوانده نشد؛ برای جلوگیری از ثبت تکراری بهتر است وارد شود" });
   const t = d.treasuryId ? ctx.treasuries.find((x) => x.id === d.treasuryId) : null;
   if (!d.treasuryId) flags.push({ level: "red", field: "treasury", msg: d.printed.destCard || d.printed.destAccount ? `حساب مقصد (${d.printed.destCard ?? d.printed.destAccount}) در بانک‌ها پیدا نشد؛ بانک را انتخاب کنید` : "بانک یا صندوقی که پول به آن رسید را انتخاب کنید" });
   else if (!t) flags.push({ level: "red", field: "treasury", msg: "بانک انتخاب‌شده فعال نیست" });
   else if (!METHOD_KINDS[d.method].includes(t.kind)) flags.push({ level: "red", field: "treasury", msg: `«${RECEIPT_METHOD_LABELS[d.method]}» روی «${t.name}» نمی‌نشیند` });
-  for (const x of ctx.duplicates) flags.push({ level: x.level, field: "dup", msg: x.msg });
+  return [...flags, ...targetFlags(d, ctx, amount)];
+}
 
+/** «بابت»: فاکتورهای باز، قسط شخصی یا علی‌الحساب */
+function targetFlags(d: ReceiptDraft, ctx: ReceiptCheckContext, amount: bigint): Flag[] {
+  const flags: Flag[] = [];
+  const side = d.kind === "PAYMENT" ? "خرید" : "فروش";
   if (d.partyId && amount > 0n) {
     if (d.target === "INSTALLMENT") {
       const inst = ctx.installments.find((i) => i.id === d.installmentId);
@@ -381,7 +439,7 @@ export function checkReceiptDraft(d: ReceiptDraft, ctx: ReceiptCheckContext): Fl
       const bad = d.invoiceIds.filter((id) => !ctx.open.some((o) => o.id === id));
       if (bad.length) flags.push({ level: "red", field: "target", msg: "فاکتور انتخاب‌شده دیگر باز نیست؛ دوباره انتخاب کنید" });
       const openSum = (d.invoiceIds.length ? ctx.open.filter((o) => d.invoiceIds.includes(o.id)) : ctx.open).reduce((s, o) => s + big(o.open), 0n);
-      if (!ctx.open.length) flags.push({ level: "amber", field: "target", msg: "این مشتری فاکتور فروش باز ندارد؛ علی‌الحساب ثبت می‌شود" });
+      if (!ctx.open.length) flags.push({ level: "amber", field: "target", msg: `فاکتور ${side} بازی نیست؛ علی‌الحساب ثبت می‌شود` });
       else if (amount > openSum) flags.push({ level: "amber", field: "target", msg: `${formatAmount(amount - openSum)} بیشتر از مانده‌ی فاکتورهاست و علی‌الحساب می‌ماند` });
       else if (ctx.open.some((o) => big(o.open) === amount)) flags.push({ level: "green", field: "target", msg: "مبلغ درست مانده‌ی یک فاکتور باز است" });
     }

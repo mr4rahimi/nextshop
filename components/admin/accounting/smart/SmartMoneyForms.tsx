@@ -14,19 +14,19 @@ import { faNum, formatAmount } from "@/lib/accounting/money";
 import { big, type Flag, type FlagLevel } from "@/lib/accounting/smart/draft";
 import {
   ORG_ROW_MATCH_LABELS, orgMissing, orgPerParty, orgTotal, RECEIPT_METHOD_LABELS, RECEIPT_METHODS,
-  type OrgCheckContext, type OrgDraft, type ReceiptCheckContext, type ReceiptDraft, type ReceiptMethod, type TreasuryOption,
+  emptyCheque, type ChequeFields, type OrgCheckContext, type OrgDraft, type ReceiptCheckContext, type ReceiptDraft, type ReceiptMethod, type TreasuryOption,
 } from "@/lib/accounting/smart/draft-money";
 import AmountInput from "../AmountInput";
 import PartyPicker, { type PartyOption } from "../PartyPicker";
 import { Badge, btn, Card, inputCls, Money } from "../ui";
 
-const LEVEL_CLS: Record<FlagLevel, string> = {
+export const LEVEL_CLS: Record<FlagLevel, string> = {
   red: "border-r-red-500 bg-red-50/60 dark:bg-red-500/5",
   amber: "border-r-amber-400 bg-amber-50/50 dark:bg-amber-500/5",
   green: "border-r-emerald-500",
 };
 
-const rowLevel = (flags: Flag[], i: number): FlagLevel => {
+export const rowLevel = (flags: Flag[], i: number): FlagLevel => {
   const mine = flags.filter((f) => f.line === i);
   return mine.some((f) => f.level === "red") ? "red" : mine.some((f) => f.level === "amber") ? "amber" : "green";
 };
@@ -34,7 +34,7 @@ const rowLevel = (flags: Flag[], i: number): FlagLevel => {
 /** کاغذ ریال بود ↔ تومان: مبلغ‌ها ÷ ۱۰ یا × ۱۰ */
 const conv = (s: string | null, toRial: boolean) => (s === null ? null : toRial ? ((big(s) * 2n + 10n) / 20n).toString() : (big(s) * 10n).toString());
 
-function TreasurySelect({ value, list, disabled, onChange }: { value: string | null; list: TreasuryOption[]; disabled: boolean; onChange: (id: string | null) => void }) {
+export function TreasurySelect({ value, list, disabled, onChange }: { value: string | null; list: TreasuryOption[]; disabled: boolean; onChange: (id: string | null) => void }) {
   return (
     <select className={`${inputCls} mt-1`} value={value ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value || null)}>
       <option value="">انتخاب کنید</option>
@@ -252,21 +252,33 @@ export function ReceiptForm({
   const p = d.printed;
   const treasuries = ctx.treasuries.filter((t) => METHOD_KINDS[d.method].includes(t.kind));
   const amount = big(d.amount);
+  const pay = d.kind === "PAYMENT";
+  const cheque = d.kind === "CHEQUE";
+  const ch = d.cheque ?? emptyCheque();
+  const setCheque = (x: Partial<ChequeFields>) => onChange({ ...d, cheque: { ...ch, ...x } });
   const setParty = (id: string | null, name: string | null) => onChange({ ...d, partyId: id, partyName: name, partyMatch: id ? "manual" : null, invoiceIds: [], installmentId: null, target: "INVOICES" });
   return (
     <>
       <Card className="p-4">
         <div className="flex items-center justify-between gap-2 mb-3">
-          <h2 className="text-sm font-black">واریزکننده</h2>
+          <h2 className="text-sm font-black">{pay ? "گیرنده" : cheque ? "چک از طرف" : "واریزکننده"}</h2>
           {d.partyMatch && <Badge tone={d.partyMatch === "mobile" || d.partyMatch === "manual" ? "green" : "amber"}>{{ mobile: "موبایل", name: "شباهت نام", amount: "از روی مبلغ", manual: "انتخاب شما" }[d.partyMatch]}</Badge>}
         </div>
-        {(p.payerName || p.payerCard || p.payerMobile || p.bankName) && (
+        {pay && (p.payeeName || p.destCard || p.destAccount) && (
+          <p className="text-[11px] text-gray-500 mb-2 leading-5">
+            روی رسید: {[p.payeeName, p.destCard && `کارت مقصد ${p.destCard}`, p.destAccount && `حساب ${p.destAccount}`, p.bankName, p.time && `ساعت ${p.time}`].filter(Boolean).join(" · ")}
+          </p>
+        )}
+        {cheque && (ch.ownerName || p.payerName) && (
+          <p className="text-[11px] text-gray-500 mb-2 leading-5">روی چک: {[ch.ownerName && `صاحب حساب ${ch.ownerName}`, p.payerName && p.payerName !== ch.ownerName && `در وجه/از ${p.payerName}`].filter(Boolean).join(" · ")}</p>
+        )}
+        {!pay && !cheque && (p.payerName || p.payerCard || p.payerMobile || p.bankName) && (
           <p className="text-[11px] text-gray-500 mb-2 leading-5">
             روی رسید: {[p.payerName, p.payerCard && `کارت ${p.payerCard}`, p.payerMobile, p.bankName, p.time && `ساعت ${p.time}`].filter(Boolean).join(" · ")}
           </p>
         )}
         {editable ? (
-          <PartyPicker value={d.partyId ? { id: d.partyId, code: 0, name: d.partyName ?? "", mobile: null } : null} onChange={(x: PartyOption | null) => setParty(x?.id ?? null, x?.name ?? null)} role="customer" otherRoles canCreate={canCreateParty} />
+          <PartyPicker value={d.partyId ? { id: d.partyId, code: 0, name: d.partyName ?? "", mobile: null } : null} onChange={(x: PartyOption | null) => setParty(x?.id ?? null, x?.name ?? null)} role={pay ? "supplier" : "customer"} otherRoles canCreate={canCreateParty} />
         ) : (
           <p className="text-sm font-bold">{d.partyName ?? "—"}</p>
         )}
@@ -286,9 +298,39 @@ export function ReceiptForm({
             <AmountInput className="mt-1" compact value={d.amount} disabled={!editable} onChange={(v) => onChange({ ...d, amount: v || "0" })} />
           </label>
           <div>
-            <span className="text-xs font-bold text-gray-500">تاریخ واریز {d.dateText && <span className="font-normal text-gray-400">(روی رسید {d.dateText})</span>}</span>
+            <span className="text-xs font-bold text-gray-500">{cheque ? "تاریخ دریافت چک" : pay ? "تاریخ پرداخت" : "تاریخ واریز"} {d.dateText && !cheque && <span className="font-normal text-gray-400">(روی رسید {d.dateText})</span>}</span>
             <div className="mt-1"><JalaliDatePicker value={d.date ?? ""} disabled={!editable} onChange={(v) => onChange({ ...d, date: v || null })} /></div>
           </div>
+          {cheque && (
+            <>
+              <div>
+                <span className="text-xs font-bold text-gray-500">سررسید {ch.dueText && <span className="font-normal text-gray-400">(روی چک {ch.dueText})</span>}</span>
+                <div className="mt-1"><JalaliDatePicker value={ch.dueDate ?? ""} disabled={!editable} onChange={(v) => setCheque({ dueDate: v || null })} /></div>
+              </div>
+              <label className="block">
+                <span className="text-xs font-bold text-gray-500">شماره‌ی چک (سریال)</span>
+                <input className={`${inputCls} mt-1`} dir="ltr" value={ch.serialNo ?? ""} disabled={!editable} onChange={(e) => setCheque({ serialNo: e.target.value || null })} />
+              </label>
+              <label className="block">
+                <span className="text-xs font-bold text-gray-500">شناسه‌ی صیادی (۱۶ رقم)</span>
+                <input className={`${inputCls} mt-1`} dir="ltr" maxLength={20} value={ch.sayadId ?? ""} disabled={!editable} onChange={(e) => setCheque({ sayadId: e.target.value || null })} />
+              </label>
+              <label className="block">
+                <span className="text-xs font-bold text-gray-500">بانک</span>
+                <input className={`${inputCls} mt-1`} value={ch.bankName ?? ""} disabled={!editable} onChange={(e) => setCheque({ bankName: e.target.value || null })} />
+              </label>
+              <label className="block">
+                <span className="text-xs font-bold text-gray-500">شعبه</span>
+                <input className={`${inputCls} mt-1`} value={ch.branch ?? ""} disabled={!editable} onChange={(e) => setCheque({ branch: e.target.value || null })} />
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-bold text-gray-500">صاحب حساب</span>
+                <input className={`${inputCls} mt-1`} value={ch.ownerName ?? ""} disabled={!editable} onChange={(e) => setCheque({ ownerName: e.target.value || null })} />
+              </label>
+              <p className="sm:col-span-2 text-[11px] text-gray-500">چک دریافتی در «چک‌های در جریان» ثبت می‌شود؛ خواباندن به حساب و وصول از صفحه‌ی چک‌ها.</p>
+            </>
+          )}
+          {!cheque && (<>
           <label className="block">
             <span className="text-xs font-bold text-gray-500">شماره‌ی پیگیری</span>
             <input className={`${inputCls} mt-1`} dir="ltr" value={d.trackingCode ?? ""} disabled={!editable} onChange={(e) => onChange({ ...d, trackingCode: e.target.value || null })} />
@@ -301,22 +343,24 @@ export function ReceiptForm({
           </label>
           <label className="block sm:col-span-2">
             <span className="text-xs font-bold text-gray-500">
-              به کدام بانک/صندوق رسید
-              {(p.destCard || p.destAccount) && <span className="font-normal text-gray-400"> (مقصد روی رسید {p.destCard ?? p.destAccount})</span>}
+              {pay ? "از کدام بانک/صندوق رفت" : "به کدام بانک/صندوق رسید"}
+              {!pay && (p.destCard || p.destAccount) && <span className="font-normal text-gray-400"> (مقصد روی رسید {p.destCard ?? p.destAccount})</span>}
+              {pay && p.payerCard && <span className="font-normal text-gray-400"> (کارت مبدأ روی رسید {p.payerCard})</span>}
               {d.treasuryMatch === "card" && <span className="font-normal text-emerald-600"> — از شماره‌ی کارت/حساب</span>}
             </span>
             <TreasurySelect value={d.treasuryId} list={treasuries} disabled={!editable} onChange={(id) => onChange({ ...d, treasuryId: id, treasuryMatch: id ? "manual" : null })} />
           </label>
+          </>)}
         </div>
         <div className="flex flex-wrap items-center gap-3 mt-3">
           <span className="text-xs text-gray-500">مبلغ روی رسید: <b>{d.currency === "RIAL" ? "ریال" : "تومان"}</b></span>
           {editable && (
             <button type="button" className={btn.small} onClick={() => { const toRial = d.currency === "TOMAN"; onChange({ ...d, currency: toRial ? "RIAL" : "TOMAN", amount: conv(d.amount, toRial)! }); }}>
-              {d.currency === "RIAL" ? "رسید تومان بود" : "رسید ریال بود (÷ ۱۰)"}
+              {d.currency === "RIAL" ? `${cheque ? "چک" : "رسید"} تومان بود` : `${cheque ? "چک" : "رسید"} ریال بود (÷ ۱۰)`}
             </button>
           )}
           {editable && (
-            <button type="button" className={btn.small} disabled={busy} onClick={() => onRematch(d)} title="مشتری و بانکی که دستی انتخاب نشده دوباره پیدا شود">
+            <button type="button" className={btn.small} disabled={busy} onClick={() => onRematch(d)} title="طرف حساب و بانکی که دستی انتخاب نشده دوباره پیدا شود">
               <Wand2 className="w-3.5 h-3.5" /> تطبیق دوباره
             </button>
           )}
@@ -330,7 +374,7 @@ export function ReceiptForm({
             {(
               [
                 ["INVOICES", `فاکتورهای باز (${faNum(ctx.open.length)})`],
-                ...(ctx.installments.length ? [["INSTALLMENT", `قسط (${faNum(ctx.installments.length)})`]] : []),
+                ...(ctx.installments.length && d.kind === "RECEIPT" ? [["INSTALLMENT", `قسط (${faNum(ctx.installments.length)})`]] : []),
                 ["ACCOUNT", "علی‌الحساب"],
               ] as [ReceiptDraft["target"], string][]
             ).map(([k, label]) => (
@@ -371,7 +415,7 @@ export function ReceiptForm({
                 </div>
               </>
             ) : (
-              <p className="text-xs text-gray-500">فاکتور فروش بازی ندارد؛ مبلغ علی‌الحساب (بستانکار مشتری) ثبت می‌شود.</p>
+              <p className="text-xs text-gray-500">{pay ? "فاکتور خرید بازی ندارد؛ مبلغ علی‌الحساب (پیش‌پرداخت به این شخص) ثبت می‌شود." : "فاکتور فروش بازی ندارد؛ مبلغ علی‌الحساب (بستانکار مشتری) ثبت می‌شود."}</p>
             )
           )}
 
@@ -389,7 +433,7 @@ export function ReceiptForm({
             </div>
           )}
 
-          {d.target === "ACCOUNT" && <p className="text-xs text-gray-500">بی‌تخصیص به فاکتور؛ مانده‌ی حساب مشتری کم می‌شود.</p>}
+          {d.target === "ACCOUNT" && <p className="text-xs text-gray-500">{pay ? "بی‌تخصیص به فاکتور؛ بدهی ما به این شخص کم می‌شود." : "بی‌تخصیص به فاکتور؛ مانده‌ی حساب مشتری کم می‌شود."}</p>}
         </Card>
       )}
 
