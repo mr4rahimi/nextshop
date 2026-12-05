@@ -137,7 +137,8 @@ export async function createSmartDoc(input: UploadInput, actor: Actor): Promise<
   if (!allKnown) throw new AccError("فقط عکس، PDF یا اکسل (xlsx/csv) پذیرفته می‌شود");
   if (hasPdf && !input.pages.length && !input.text) throw new AccError("صفحه‌های PDF در مرورگر آماده نشد؛ صفحه را تازه کنید و دوباره بفرستید");
 
-  let text = input.text?.trim() || null;
+  // متن لایه‌ی PDF گاهی «شکل‌های نمایشی» عربی است (ﻣﻬﺪﯼ) — NFKC به حروف عادی برمی‌گرداند
+  let text = input.text?.normalize("NFKC").trim() || null;
   if (hasSheet) {
     const parts = input.files.filter((f) => isSheetName(f.name)).map((f) => sheetText(f.name, f.bytes));
     text = [text, ...parts].filter(Boolean).join("\n\n");

@@ -178,9 +178,14 @@ export async function matchLines(db: Db, partyId: string | null, lines: DraftLin
 
   const out: DraftLine[] = [];
   for (const l of lines) {
-    // ۱) حافظه
-    const mem = supplierKeys(l.code, l.title).map((k) => byKey.get(k)).find(Boolean);
-    if (mem) {
+    // ۱) حافظه — کد تأمین‌کننده مقدم است. ⚠️ بعضی فاکتورها (کرال) شرح همه‌ی سایزها را یکی چاپ می‌کنند و فقط
+    //    بارکد فرق دارد؛ پس اگر ردیف کد دارد و فقط شرحش در حافظه است، پیشنهاد زرد است نه سبز.
+    const keys = supplierKeys(l.code, l.title);
+    const codeKey = keys.find((k) => k.startsWith("c:"));
+    const byCode = codeKey ? byKey.get(codeKey) : undefined;
+    const byTitle = byKey.get(keys.find((k) => k.startsWith("t:")) ?? "");
+    if (byCode || (byTitle && !codeKey)) {
+      const mem = (byCode ?? byTitle)!;
       out.push(attach(l, mem.item, "memory", mem.factor));
       continue;
     }
@@ -192,6 +197,11 @@ export async function matchLines(db: Db, partyId: string | null, lines: DraftLin
         out.push(attach(l, it, "code"));
         continue;
       }
+    }
+    // شرح همین در حافظه هست ولی با کد دیگری — احتمالاً سایز/رنگ دیگر همان کالا
+    if (byTitle) {
+      out.push({ ...attach(l, byTitle.item, "fuzzy", byTitle.factor), score: 0.9, candidates: [{ id: byTitle.item.id, title: byTitle.item.title, code: byTitle.item.code, score: 0.9 }] });
+      continue;
     }
     // ۳) شباهت نام
     const want = tokens(l.title);
@@ -340,11 +350,15 @@ export async function findDuplicates(db: Db, doc: { id: string; fileHash: string
 /** بعد از ثبت نهایی: هر ردیف کالا ← حافظه‌ی همین تأمین‌کننده (کد و شرح هر دو) */
 export async function learn(tx: Prisma.TransactionClient, d: PurchaseDraft) {
   if (!d.partyId) return;
+  // شرحی که در همین فاکتور برای چند کالای متفاوت آمده (سایزها) کلید حافظه نمی‌شود
+  const itemsOfTitle = new Map<string, Set<string>>();
+  for (const l of d.lines) if (!l.skip && l.itemId) itemsOfTitle.set(normFa(l.title), (itemsOfTitle.get(normFa(l.title)) ?? new Set()).add(l.itemId));
   for (const l of d.lines) {
     if (l.skip || !l.itemId) continue;
     const factor = Math.max(1, Math.round(l.factor || 1));
     const lastPrice = divRound(big(l.unitPrice), BigInt(factor));
     for (const key of supplierKeys(l.code, l.title)) {
+      if (key.startsWith("t:") && (itemsOfTitle.get(normFa(l.title))?.size ?? 0) > 1) continue;
       await tx.accSupplierItemMap.upsert({
         where: { partyId_key: { partyId: d.partyId, key } },
         create: { partyId: d.partyId, key, label: l.title.slice(0, 300), itemId: l.itemId, factor, lastPrice },

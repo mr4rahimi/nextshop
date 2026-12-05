@@ -115,7 +115,7 @@ Rules:
 - Official tax invoices have a seller block (مشخصات فروشنده) and a buyer block (مشخصات خریدار): nationalId = شناسه ملی / کد ملی, economicCode = کد اقتصادی / شماره اقتصادی, postalCode = کد پستی.
 - Use Latin digits. Copy every digit exactly as printed; never guess or complete a number. Amounts as plain digit strings without separators ("1250000"). If a number is not fully readable, use null and add a warning naming the row.
 - currency: the unit printed on the document (ریال or تومان). Iranian official invoices are usually in ریال; if nothing is printed and amounts are typical rial sizes, say "RIAL" and add a warning. Do NOT convert amounts — keep them exactly as printed.
-- lines: one entry per goods/service row, top to bottom, in printed order, across all pages. Do not include subtotal / total rows. "code" is the supplier's product code or barcode if printed. "unit" is the unit column (عدد، کارتن، بسته، متر، کیلوگرم…). "unitPrice" is the price of ONE unit (مبلغ واحد / فی). "discount" is the row discount amount (not percent; if only a percent is printed compute nothing and add a warning). "total" is the row amount as printed (مبلغ کل or مبلغ پس از تخفیف — prefer the amount AFTER discount and BEFORE tax if both exist).
+- lines: one entry per goods/service row, top to bottom, in printed order, across all pages. Many invoices print the same description for several sizes/colours and only the barcode differs: copy "code" exactly for every row, it is the main key. Some glyphs (sizes) may be missing or shown as empty boxes — leave them out of the title, never invent them. Do not include subtotal / total rows. "code" is the supplier's product code or barcode if printed. "unit" is the unit column (عدد، کارتن، بسته، متر، کیلوگرم…). "unitPrice" is the price of ONE unit (مبلغ واحد / فی). "discount" is the row discount amount (not percent; if only a percent is printed compute nothing and add a warning). "total" is the row amount as printed (مبلغ کل or مبلغ پس از تخفیف — prefer the amount AFTER discount and BEFORE tax if both exist).
 - qty: number (may be decimal for weights).
 - discount (top level): invoice-level discount not already inside rows. additions: shipping/transport/packaging/other charges added at the bottom (کرایه، حمل، بسته‌بندی), with additionsTitle. vat: total tax (مالیات و عوارض ارزش افزوده). total: the final payable amount (جمع کل / مبلغ قابل پرداخت).
 - date / dueDate: as printed, preferably "YYYY/MM/DD" Jalali (e.g. "1405/09/10"). Keep Jalali; do not convert.
@@ -239,7 +239,8 @@ export async function readDocument(input: ReadInput): Promise<{ extracted: Extra
     res = await client.chat.completions.create({
       model: input.model,
       temperature: 0,
-      max_tokens: 12_000,
+      // هر ردیف فاکتور حدود ۱۰۰ توکن خروجی است (فاکتور ۶۱ ردیفی کرال ۵٬۷۵۰)؛ ۳۲ هزار ≈ ۳۰۰ ردیف
+      max_tokens: 32_000,
       ...(input.model.startsWith("claude") ? {} : { response_format: { type: "json_object" as const } }),
       messages: [
         { role: "system", content: SYSTEM_PROMPT },
@@ -249,6 +250,7 @@ export async function readDocument(input: ReadInput): Promise<{ extracted: Extra
   } catch (e) {
     throw new Error(explainError(e));
   }
+  if (res.choices[0]?.finish_reason === "length") throw new Error("مدرک بیش از حد بلند است و خواندنش نیمه‌کاره ماند؛ صفحه‌ها را در دو یا چند مدرک جدا بفرستید");
   const raw = parseJsonLoose(res.choices[0]?.message?.content ?? "");
   if (!raw) throw new Error("پاسخ هوش مصنوعی قابل خواندن نبود؛ «دوباره بخوان» را بزنید");
   const inT = res.usage?.prompt_tokens ?? 0;
