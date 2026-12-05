@@ -42,6 +42,31 @@ export interface Extracted {
   total: string | null;
   summary: string | null;
   warnings: string[];
+  /** فایل پرداخت سازمان: نام سازمان، ماه، هر نفر */
+  orgName: string | null;
+  period: string | null;
+  people: ExtractedPerson[];
+  /** رسید واریز/کارت‌به‌کارت/پوز */
+  receipt: ExtractedReceipt | null;
+}
+
+export interface ExtractedPerson {
+  name: string | null;
+  employeeCode: string | null;
+  nationalId: string | null;
+  mobile: string | null;
+  amount: string | null;
+}
+
+export interface ExtractedReceipt {
+  payerName: string | null;
+  payerCard: string | null;
+  payerMobile: string | null;
+  destCard: string | null;
+  destAccount: string | null;
+  bankName: string | null;
+  time: string | null;
+  method: "CARD_TRANSFER" | "BANK_TRANSFER" | "POS" | "CASH" | null;
 }
 
 export interface ReadInput {
@@ -80,7 +105,10 @@ Return this JSON:
  "lines": [{"code": string|null, "title": string, "unit": string|null, "qty": number|null, "unitPrice": string|null, "discount": string|null, "total": string|null}],
  "discount": string|null, "additions": string|null, "additionsTitle": string|null, "vat": string|null, "total": string|null,
  "summary": string|null,
- "warnings": [string]}
+ "warnings": [string],
+ "orgName": string|null, "period": string|null,
+ "people": [{"name": string|null, "employeeCode": string|null, "nationalId": string|null, "mobile": string|null, "amount": string|null}],
+ "receipt": {"payerName": string|null, "payerCard": string|null, "payerMobile": string|null, "destCard": string|null, "destAccount": string|null, "bankName": string|null, "time": string|null, "method": "CARD_TRANSFER"|"BANK_TRANSFER"|"POS"|"CASH"|null} | null}
 
 Rules:
 - An invoice issued TO our business by a supplier is "PURCHASE_INVOICE" (for us it is a purchase even if the paper says فاکتور فروش). "seller" is always the OTHER side (the supplier), never our business. If our business name is given, the block that matches it is the buyer.
@@ -92,6 +120,9 @@ Rules:
 - discount (top level): invoice-level discount not already inside rows. additions: shipping/transport/packaging/other charges added at the bottom (کرایه، حمل، بسته‌بندی), with additionsTitle. vat: total tax (مالیات و عوارض ارزش افزوده). total: the final payable amount (جمع کل / مبلغ قابل پرداخت).
 - date / dueDate: as printed, preferably "YYYY/MM/DD" Jalali (e.g. "1405/09/10"). Keep Jalali; do not convert.
 - For receipts and other kinds, still fill what applies: total = the amount, docNumber = tracking/reference number, seller = the counter-party (payer or payee other than us), date, and put the essentials in "summary" in Persian. lines may be [].
+- ORG_PAYMENTS (an organisation's list of payroll deductions / instalments it paid us for its employees, e.g. «لیست کسور اقساط», «گزارش کسر از حقوق»): orgName = the organisation (the payer, not us); period = the Jalali month the deductions are for, as "YYYY/MM" (e.g. "1405/08"; convert a month name like «آبان ۱۴۰۵» to "1405/08"); people = one entry per employee row in printed order with name (full name), employeeCode (کد پرسنلی / شماره مستخدم), nationalId (کد ملی), mobile, amount (the deducted amount for that person). total = the list total if printed. lines = []. currency as printed.
+- RECEIPT (money WE received from a customer: card-to-card receipt «کارت به کارت», bank deposit slip «فیش واریز», internet/mobile bank transfer screenshot, POS slip): total = the amount transferred; docNumber = the tracking / reference number (شماره پیگیری، شماره مرجع، کد رهگیری); date = the transaction date; receipt.payerName = the sender (صاحب کارت مبدأ / واریزکننده); receipt.payerCard = source card number exactly as printed (often masked like 6037-99**-****-1234); receipt.payerMobile if printed; receipt.destCard / receipt.destAccount = destination card / account / sheba as printed; receipt.bankName = the bank of the receipt; receipt.time = "HH:MM"; receipt.method = CARD_TRANSFER for card-to-card, BANK_TRANSFER for پایا/ساتنا/حساب‌به‌حساب/deposit, POS for a card-reader slip. seller = {name: the payer}. A transfer FROM us to someone else is "PAYMENT", not RECEIPT.
+- For other kinds use "people": [] and "receipt": null.
 - summary: one short Persian sentence describing the document.
 - warnings: short Persian notes about anything unclear (blurry digits, cut-off rows, a page that looks missing, handwritten corrections).`;
 
@@ -169,7 +200,23 @@ export function normalizeExtracted(raw: Record<string, unknown>): Extracted {
     total: cleanAmount(raw.total),
     summary: s(raw.summary, 500),
     warnings: Array.isArray(raw.warnings) ? raw.warnings.map((w) => s(w, 300)).filter((w): w is string => !!w).slice(0, 20) : [],
+    orgName: s(raw.orgName, 200),
+    period: s(raw.period, 40) ? toLatinDigits(s(raw.period, 40)!) : null,
+    people: (Array.isArray(raw.people) ? raw.people : []).slice(0, 3000).map((x) => {
+      const p = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+      const lat = (v: unknown, max = 40) => (s(v, max) ? toLatinDigits(s(v, max)!) : null);
+      return { name: s(p.name, 200), employeeCode: lat(p.employeeCode), nationalId: digits(p.nationalId, 10), mobile: digits(p.mobile, 12), amount: cleanAmount(p.amount) };
+    }).filter((p) => p.amount && (p.name || p.employeeCode || p.nationalId || p.mobile)),
+    receipt: normalizeReceipt(raw.receipt),
   };
+}
+
+function normalizeReceipt(v: unknown): ExtractedReceipt | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  const lat = (x: unknown, max = 60) => (s(x, max) ? toLatinDigits(s(x, max)!) : null);
+  const method = ["CARD_TRANSFER", "BANK_TRANSFER", "POS", "CASH"].includes(r.method as string) ? (r.method as ExtractedReceipt["method"]) : null;
+  return { payerName: s(r.payerName, 200), payerCard: lat(r.payerCard), payerMobile: lat(r.payerMobile, 20), destCard: lat(r.destCard), destAccount: lat(r.destAccount), bankName: s(r.bankName, 60), time: lat(r.time, 20), method };
 }
 
 export async function readDocument(input: ReadInput): Promise<{ extracted: Extracted; usage: ReadUsage }> {

@@ -17,7 +17,12 @@ import {
   big, checkDraft, draftTotals, hasRed, lineLevel, READY_KINDS, SMART_KIND_LABELS, SMART_STATUS_LABELS,
   type CheckContext, type DraftLine, type Flag, type FlagLevel, type PurchaseDraft, type SmartKind, type SmartStatus,
 } from "@/lib/accounting/smart/draft";
+import {
+  checkOrgDraft, checkReceiptDraft, orgTotal,
+  type OrgCheckContext, type OrgDraft, type ReceiptCheckContext, type ReceiptDraft,
+} from "@/lib/accounting/smart/draft-money";
 import type { SmartApproval } from "@/lib/accounting/smart/settings";
+import { OrgForm, ReceiptForm } from "./SmartMoneyForms";
 import AmountInput from "../AmountInput";
 import AccountPicker, { type AccountOption } from "../AccountPicker";
 import PartyPicker, { type PartyOption } from "../PartyPicker";
@@ -47,15 +52,19 @@ interface Doc {
   resultId: string | null;
   log: { at: string; by: string; action: string; detail?: string }[] | null;
 }
+type AnyDraft = PurchaseDraft | OrgDraft | ReceiptDraft;
+type AnyCtx = CheckContext | OrgCheckContext | ReceiptCheckContext;
 interface View {
   doc: Doc;
   pages: { url: string; w: number; h: number }[];
   files: { id: string; fileName: string; url: string; image: boolean }[];
-  draft: PurchaseDraft | null;
-  ctx: CheckContext | null;
+  draft: AnyDraft | null;
+  ctx: AnyCtx | null;
   flags: Flag[];
-  result: { id: string; number: number | null; total: string; status: string } | null;
+  result: { id: string; number: number | null; total: string; status: string; label: string; href: string } | null;
   settings: { approval: SmartApproval; threshold: string; aiEnabled: boolean };
+  periods?: { value: string; label: string }[];
+  postPermLabel: string | null;
   needsManager: boolean;
   can: { edit: boolean; post: boolean; approve: boolean; selfApprove: boolean; createParty: boolean; createItem: boolean };
 }
@@ -80,8 +89,11 @@ const MATCH_LABEL: Record<NonNullable<DraftLine["match"]>, { label: string; tone
 
 export default function SmartReviewClient({ id }: { id: string }) {
   const [v, setV] = useState<View | null>(null);
-  const [draft, setDraft] = useState<PurchaseDraft | null>(null);
-  const [ctx, setCtx] = useState<CheckContext | null>(null);
+  const [anyDraft, setDraft] = useState<AnyDraft | null>(null);
+  const [anyCtx, setCtx] = useState<AnyCtx | null>(null);
+  // فاکتور خرید: همان فرم فاز ۱
+  const draft = anyDraft?.kind === "PURCHASE_INVOICE" ? anyDraft : null;
+  const ctx = draft ? (anyCtx as CheckContext | null) : null;
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -124,11 +136,11 @@ export default function SmartReviewClient({ id }: { id: string }) {
 
   // ذخیره‌ی خودکار
   useEffect(() => {
-    if (!draft || saving !== "dirty") return;
+    if (!anyDraft || saving !== "dirty") return;
     const t = setTimeout(async () => {
       setSaving("saving");
       try {
-        const nv = await api<View>(`/api/admin/accounting/smart/${id}`, { method: "PATCH", json: { draft } });
+        const nv = await api<View>(`/api/admin/accounting/smart/${id}`, { method: "PATCH", json: { draft: anyDraft } });
         dirty.current = false;
         setV(nv);
         setCtx(nv.ctx);
@@ -139,36 +151,50 @@ export default function SmartReviewClient({ id }: { id: string }) {
       }
     }, 1200);
     return () => clearTimeout(t);
-  }, [draft, saving, id]);
+  }, [anyDraft, saving, id]);
 
-  const editable = !!v?.can.edit && !!draft;
+  const editable = !!v?.can.edit && !!anyDraft;
   const patch = (fn: (d: PurchaseDraft) => PurchaseDraft) => {
     if (!editable) return;
-    setDraft((d) => (d ? fn(d) : d));
+    setDraft((d) => (d?.kind === "PURCHASE_INVOICE" ? fn(d) : d));
+    dirty.current = true;
+    setSaving("dirty");
+  };
+  /** فایل سازمان و رسید: کل پیش‌نویس */
+  const replace = (d: AnyDraft) => {
+    if (!editable) return;
+    setDraft(d);
     dirty.current = true;
     setSaving("dirty");
   };
   const patchLine = (i: number, p: Partial<DraftLine>) => patch((d) => ({ ...d, lines: d.lines.map((l, j) => (j === i ? { ...l, ...p } : l)) }));
 
-  const flags = useMemo(() => (draft && ctx ? checkDraft(draft, ctx) : v?.flags ?? []), [draft, ctx, v?.flags]);
+  const flags = useMemo(() => {
+    if (!anyDraft || !anyCtx) return v?.flags ?? [];
+    if (anyDraft.kind === "ORG_PAYMENTS") return checkOrgDraft(anyDraft, anyCtx as OrgCheckContext);
+    if (anyDraft.kind === "RECEIPT") return checkReceiptDraft(anyDraft, anyCtx as ReceiptCheckContext);
+    return checkDraft(anyDraft, anyCtx as CheckContext);
+  }, [anyDraft, anyCtx, v?.flags]);
   const totals = useMemo(() => (draft && ctx ? draftTotals(draft, ctx.vatEnabled) : null), [draft, ctx]);
+  const liveTotal = anyDraft?.kind === "ORG_PAYMENTS" ? orgTotal(anyDraft) : anyDraft?.kind === "RECEIPT" ? big(anyDraft.amount) : totals?.total ?? null;
   const red = hasRed(flags);
   const manager = useMemo(() => {
     // همان needsManager سرور، با جمع زنده‌ی فرم — کسی که خودش تأییدکننده است مستقیم ثبت می‌کند
-    if (!v || !totals || v.can.selfApprove || v.settings.approval === "ACCOUNTANT") return false;
-    return v.settings.approval === "MANAGER" || totals.total > big(v.settings.threshold);
-  }, [v, totals]);
+    if (!v || liveTotal === null || v.can.selfApprove || v.settings.approval === "ACCOUNTANT") return false;
+    return v.settings.approval === "MANAGER" || liveTotal > big(v.settings.threshold);
+  }, [v, liveTotal]);
+  const kindLabel = anyDraft?.kind === "PURCHASE_INVOICE" ? "فاکتور خرید" : anyDraft?.kind === "ORG_PAYMENTS" ? "دریافت از سازمان" : "دریافت";
 
   async function act(action: string, extra: Record<string, unknown> = {}, label = action) {
     setBusy(label);
     setError(null);
     setNotice(null);
     try {
-      const r = await api<{ view: View; status?: string; invoiceId?: string; number?: number }>(`/api/admin/accounting/smart/${id}`, { method: "POST", json: { action, ...extra } });
+      const r = await api<{ view: View; status?: string; label?: string }>(`/api/admin/accounting/smart/${id}`, { method: "POST", json: { action, ...extra } });
       dirty.current = false;
       setSaving("idle");
       apply(r.view);
-      if (r.status === "POSTED") setNotice(`فاکتور خرید ${faNum(r.number ?? 0)} ثبت شد.`);
+      if (r.status === "POSTED") setNotice(`${r.label ?? "سند"} ثبت شد.`);
       if (r.status === "AWAITING") setNotice("تأیید شما ثبت شد و مدرک برای تأیید مدیر فرستاده شد.");
       return r;
     } catch (e) {
@@ -197,7 +223,7 @@ export default function SmartReviewClient({ id }: { id: string }) {
   }
 
   function pickItem(i: number, p: ProductOption, how: DraftLine["match"] = "manual") {
-    setCtx((c) => (c ? { ...c, items: { ...c.items, [p.id]: { title: p.title, packSize: p.packSize ?? null, isActive: true, hasSerial: !!p.hasSerial } } } : c));
+    setCtx((c) => (c && "items" in c ? { ...c, items: { ...c.items, [p.id]: { title: p.title, packSize: p.packSize ?? null, isActive: true, hasSerial: !!p.hasSerial } } } : c));
     const unit = draft?.lines[i]?.unit;
     const factor = unit && p.packUnit && p.packSize && unit.trim() === p.packUnit.trim() ? p.packSize : 1;
     patchLine(i, { itemId: p.id, itemTitle: p.title, itemCode: p.sku, itemPackSize: p.packSize ?? null, itemUnit: p.unit ?? null, factor, match: how, accountId: null, accountName: null, lastPrice: p.price && p.price !== "0" ? p.price : null });
@@ -304,7 +330,7 @@ export default function SmartReviewClient({ id }: { id: string }) {
               <p className="text-xs text-gray-600 dark:text-gray-300 mt-2">{d.error}</p>
               <div className="flex flex-wrap gap-2 mt-4">
                 <button className={btn.primary} disabled={!!busy} onClick={() => act("reread")}><RefreshCw className="w-4 h-4" /> دوباره بخوان</button>
-                <button className={btn.soft} disabled={!!busy} onClick={() => act("kind", { kind: "PURCHASE_INVOICE" })}>پر کردن دستی فاکتور خرید</button>
+                <KindButtons busy={!!busy} prefix="پر کردن دستی " onPick={(k) => act("kind", { kind: k })} />
                 <button className={btn.danger} disabled={!!busy} onClick={() => setAsk("discard")}><Trash2 className="w-4 h-4" /> کنار گذاشتن</button>
               </div>
             </Card>
@@ -315,9 +341,9 @@ export default function SmartReviewClient({ id }: { id: string }) {
               <p className="text-sm font-bold">این مدرک «{SMART_KIND_LABELS[d.kind]}» تشخیص داده شد</p>
               {d.extracted?.summary && <p className="text-xs text-gray-600 dark:text-gray-300 mt-2">{d.extracted.summary}</p>}
               {d.extracted?.total && <p className="text-xs mt-1">مبلغ روی مدرک: {formatAmount(d.extracted.total)}</p>}
-              <p className="text-xs text-gray-500 mt-3 leading-6">ثبت خودکار این نوع مدرک در مرحله‌ی بعد اضافه می‌شود. اگر فاکتور خرید است، نوع را عوض کنید.</p>
+              <p className="text-xs text-gray-500 mt-3 leading-6">ثبت خودکار این نوع مدرک در مرحله‌ی بعد اضافه می‌شود. اگر یکی از نوع‌های زیر است، نوع را عوض کنید.</p>
               <div className="flex flex-wrap gap-2 mt-4">
-                <button className={btn.primary} disabled={!!busy} onClick={() => act("kind", { kind: "PURCHASE_INVOICE" })}>این فاکتور خرید است</button>
+                <KindButtons busy={!!busy} prefix="این " suffix=" است" onPick={(k) => act("kind", { kind: k })} />
                 <button className={btn.danger} disabled={!!busy} onClick={() => setAsk("discard")}><Trash2 className="w-4 h-4" /> کنار گذاشتن</button>
               </div>
             </Card>
@@ -334,10 +360,10 @@ export default function SmartReviewClient({ id }: { id: string }) {
             <Card className="p-5 border-emerald-200">
               <p className="text-sm font-bold text-emerald-700 flex items-center gap-1.5"><CheckCircle2 className="w-4 h-4" /> ثبت شد</p>
               <p className="text-xs text-gray-600 dark:text-gray-300 mt-2">
-                فاکتور خرید {faNum(v.result.number ?? 0)} به مبلغ {formatAmount(v.result.total)} تومان — تأیید {d.approvedByName}
+                {v.result.label} به مبلغ {formatAmount(v.result.total)} تومان — تأیید {d.approvedByName}
                 {d.approvedAt ? `، ${formatJalali(new Date(d.approvedAt))}` : ""}
               </p>
-              <Link href={`/admin/accounting/invoices/${v.result.id}`} className={`${btn.primary} mt-3`}>دیدن فاکتور</Link>
+              <Link href={v.result.href} className={`${btn.primary} mt-3`}>دیدن {v.result.label}</Link>
             </Card>
           )}
 
@@ -350,7 +376,7 @@ export default function SmartReviewClient({ id }: { id: string }) {
               {v.can.approve ? (
                 <div className="flex flex-wrap gap-2 mt-4">
                   <button className={btn.primary} disabled={!!busy || red} onClick={() => act("approve", {}, "approve")}>
-                    {busy === "approve" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} تأیید و ثبت فاکتور
+                    {busy === "approve" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} تأیید و ثبت {kindLabel}
                   </button>
                   <button className={btn.soft} disabled={!!busy} onClick={() => setAsk("return")}><RotateCcw className="w-4 h-4" /> برگرداندن به حسابدار</button>
                 </div>
@@ -525,13 +551,63 @@ export default function SmartReviewClient({ id }: { id: string }) {
                 </label>
               </Card>
 
-              {d.status === "READY" && (
+            </>
+          )}
+
+          {anyDraft?.kind === "ORG_PAYMENTS" && anyCtx && d.status !== "QUEUED" && d.status !== "READING" && (
+            <>
+              <Flags flags={flags} />
+              <OrgForm
+                d={anyDraft}
+                ctx={anyCtx as OrgCheckContext}
+                flags={flags}
+                periods={v.periods ?? []}
+                editable={editable}
+                busy={!!busy}
+                onChange={replace}
+                onRematch={(nd) => void act("rematch", { draft: nd }, "rematch")}
+              />
+            </>
+          )}
+
+          {anyDraft?.kind === "RECEIPT" && anyCtx && d.status !== "QUEUED" && d.status !== "READING" && (
+            <>
+              <Flags flags={flags} />
+              <ReceiptForm
+                d={anyDraft}
+                ctx={anyCtx as ReceiptCheckContext}
+                editable={editable}
+                busy={!!busy}
+                canCreateParty={v.can.createParty}
+                onChange={replace}
+                onRematch={(nd) => void act("rematch", { draft: nd }, "rematch")}
+              />
+            </>
+          )}
+
+          {anyDraft && d.status === "READY" && (
+            <>
+              {editable && (
+                <label className="flex items-center gap-2 text-xs font-bold text-gray-500">
+                  نوع مدرک
+                  <select
+                    className={`${inputCls} !w-auto !py-1.5`}
+                    value={d.kind ?? ""}
+                    disabled={!!busy}
+                    onChange={(e) => {
+                      if (confirm("با عوض کردن نوع، پیش‌نویس از نو ساخته می‌شود. ادامه می‌دهید؟")) void act("kind", { kind: e.target.value });
+                    }}
+                  >
+                    {READY_KINDS.map((k) => <option key={k} value={k}>{SMART_KIND_LABELS[k]}</option>)}
+                  </select>
+                </label>
+              )}
                 <Card className="p-4">
-                  {!v.can.post && <p className="text-xs text-amber-700 mb-3">ثبت فاکتور خرید مجوز «فاکتور خرید» می‌خواهد؛ پیش‌نویس را آماده کنید تا کسی که این مجوز را دارد تأیید کند.</p>}
+                  {!v.can.post && <p className="text-xs text-amber-700 mb-3">ثبت {kindLabel} مجوز «{v.postPermLabel}» می‌خواهد؛ پیش‌نویس را آماده کنید تا کسی که این مجوز را دارد تأیید کند.</p>}
                   <div className="flex flex-wrap items-center gap-2">
-                    <button className={btn.primary} disabled={!!busy || red || !v.can.post} onClick={() => act("submit", { draft }, "submit")}>
+                    <button className={btn.primary} disabled={!!busy || red || !v.can.post} onClick={() => act("submit", { draft: anyDraft }, "submit")}>
                       {busy === "submit" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                      {manager ? "تأیید و فرستادن برای مدیر" : "تأیید و ثبت فاکتور خرید"}
+                      {manager ? "تأیید و فرستادن برای مدیر" : `تأیید و ثبت ${kindLabel}`}
                     </button>
                     <button className={btn.soft} disabled={!!busy} onClick={() => { if (confirm("پیش‌نویس فعلی پاک و مدرک دوباره خوانده شود؟")) void act("reread"); }}>
                       <RefreshCw className="w-4 h-4" /> خواندن دوباره
@@ -543,7 +619,6 @@ export default function SmartReviewClient({ id }: { id: string }) {
                   </div>
                   {red && <p className="text-[11px] text-red-600 mt-2">تا موارد قرمز درست نشده‌اند تأیید بسته است.</p>}
                 </Card>
-              )}
             </>
           )}
 
@@ -589,6 +664,20 @@ export default function SmartReviewClient({ id }: { id: string }) {
         </label>
       </Sheet>
     </div>
+  );
+}
+
+function KindButtons({ busy, prefix = "", suffix = "", onPick }: { busy: boolean; prefix?: string; suffix?: string; onPick: (k: SmartKind) => void }) {
+  return (
+    <>
+      {READY_KINDS.map((k) => (
+        <button key={k} type="button" className={btn.soft} disabled={busy} onClick={() => onPick(k)}>
+          {prefix}
+          {SMART_KIND_LABELS[k]}
+          {suffix}
+        </button>
+      ))}
+    </>
   );
 }
 

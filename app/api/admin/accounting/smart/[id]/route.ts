@@ -4,7 +4,6 @@ import { requirePermission } from "@/lib/permissions";
 import { logActivity } from "@/lib/activity";
 import { AccError, accErrorResponse } from "@/lib/accounting/errors";
 import { actorOf, readJson } from "@/lib/accounting/api";
-import { faNum } from "@/lib/accounting/money";
 import { isSmartKind } from "@/lib/accounting/smart/draft";
 import {
   approveDoc, changeKind, createSupplierFromDraft, discardDoc, enqueueRead, rematch, restoreDoc, rereadDoc, returnDoc,
@@ -60,14 +59,14 @@ export async function POST(req: Request, { params }: Params) {
         const r = await submitDoc(id, b.draft ?? null, guard.access, actor);
         result = r;
         if (r.status === "POSTED") {
-          await logActivity({ action: "CREATE", entity: "OTHER", entityId: r.invoiceId!, entityTitle: `فاکتور خرید ${r.number ?? ""}`, summary: `ثبت هوشمند: فاکتور خرید ${faNum(r.number ?? 0)} تأیید و ثبت شد` });
+          await logActivity({ action: "CREATE", entity: "OTHER", entityId: r.resultId, entityTitle: r.label, summary: `ثبت هوشمند: ${r.label} تأیید و ثبت شد` });
         }
         break;
       }
       case "approve": {
         const r = await approveDoc(id, guard.access, actor);
         result = r;
-        await logActivity({ action: "CREATE", entity: "OTHER", entityId: r.invoiceId, entityTitle: `فاکتور خرید ${r.number ?? ""}`, summary: `ثبت هوشمند: تأیید مدیر، فاکتور خرید ${faNum(r.number ?? 0)} ثبت شد` });
+        await logActivity({ action: "CREATE", entity: "OTHER", entityId: r.resultId, entityTitle: r.label, summary: `ثبت هوشمند: تأیید مدیر، ${r.label} ثبت شد` });
         break;
       }
       case "return":

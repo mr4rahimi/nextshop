@@ -28,3 +28,37 @@ ok(needsManager(normalizeSmartSettings({ approval: "MANAGER" }), 1n), "همیش�
 ok(parsePrintedDate("1405/09/10") === "2026-12-01" && parsePrintedDate("05/9/10") === "2026-12-01" && parsePrintedDate("10/09/1405") === "2026-12-01", "تاریخ شمسی");
 ok(similarity(tokens("دستگاه برش لیزری 60 وات"), tokens("دستگاه برش لیزری ۶۰ وات")) === 1, "شباهت با رقم فارسی");
 ok(cleanPartyName("شرکت پخش کرال شناسه ملی: ۱۰۳۲") === "شرکت پخش کرال", "نام بی برچسب");
+
+// ── فاز ۲: فایل سازمان و رسید ──
+import { parsePeriod, sheetsFromText, shiftPeriod } from "@/lib/accounting/smart/org";
+const js = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x));
+import { checkOrgDraft, checkReceiptDraft, emptyOrgDraft, emptyReceiptDraft, receiptAllocations, sanitizeOrgDraft, sanitizeReceiptDraft } from "@/lib/accounting/smart/draft-money";
+ok(parsePeriod("1405/08") === "1405-08" && parsePeriod("۱۴۰۵-۸") === "1405-08" && parsePeriod("لیست کسور آبان ماه ۱۴۰۵") === "1405-08" && parsePeriod("اسفند 1404") === "1404-12", "ماه اقساط از متن");
+ok(parsePeriod("1405/09/10") === "1405-09" && parsePeriod("بی ماه") === null, "ماه از تاریخ کامل / بی ماه");
+ok(shiftPeriod("1405-01", -1) === "1404-12" && shiftPeriod("1404-12", 1) === "1405-01", "ماه قبل و بعد");
+const sh = sheetsFromText("# Sheet1\nنام | کد پرسنلی | مبلغ\nعلی رضایی | 123 | 500000\n\n# Sheet2\nتنها");
+ok(sh.length === 1 && sh[0][1][2] === "500000", "متن اکسل ← برگه");
+const ctxO = { today: "2026-12-05", orgs: [{ id: "o", name: "آموزش" }], treasuries: [], periodLabel: "آبان ۱۴۰۵", duplicates: [], people: { a: { name: "علی", toPay: "500000", open: "2000000" }, b: { name: "رضا", toPay: "300000", open: "300000" } } };
+const od = { ...emptyOrgDraft(), orgId: "o", orgName: "آموزش", period: "1405-08", date: "2026-12-01", treasuryId: "t", rows: [
+  { key: "r1", text: "علی", amount: "500000", partyId: "a", partyName: "علی", by: "code" as const },
+  { key: "r2", text: "ناشناس", amount: "100000", partyId: null, partyName: null, by: null },
+] };
+let f = checkOrgDraft(od, ctxO);
+ok(f.some((x) => x.level === "red" && x.line === 1), "فرد ناشناس قرمز");
+ok(f.some((x) => x.field === "missing" && x.level === "amber"), "غایب این ماه زرد");
+f = checkOrgDraft({ ...od, rows: [od.rows[0], { ...od.rows[1], skip: true }] }, ctxO);
+ok(!f.some((x) => x.level === "red"), "ردیف کنارگذاشته قرمز نیست");
+f = checkOrgDraft({ ...od, rows: [{ ...od.rows[0], amount: "2500000" }] }, ctxO);
+ok(f.some((x) => x.level === "red" && x.msg.includes("مانده")), "بیش از مانده قرمز");
+f = checkOrgDraft({ ...od, printedTotal: "600000", rows: [od.rows[0]] }, ctxO);
+ok(f.some((x) => x.level === "red" && x.field === "total"), "اختلاف جمع قرمز");
+ok(sanitizeOrgDraft({ period: "1405-13", rows: [{ amount: "۱۲۳" }] }).period === null && sanitizeOrgDraft({ rows: [{ amount: "۱۲۳" }] }).rows[0].amount === "123", "پاک‌سازی پیش‌نویس سازمان");
+const ctxR = { today: "2026-12-05", treasuries: [{ id: "b", name: "ملت", kind: "BANK", tail: "1234" }, { id: "c", name: "صندوق", kind: "CASH", tail: null }], duplicates: [],
+  open: [{ id: "i1", number: 1, date: "2026-11-01", total: "300", open: "300" }, { id: "i2", number: 2, date: "2026-11-02", total: "500", open: "500" }], installments: [] };
+const rd = { ...emptyReceiptDraft(), partyId: "p", partyName: "علی", partyMatch: "manual" as const, date: "2026-12-01", amount: "700", trackingCode: "123456", treasuryId: "b" };
+ok(!checkReceiptDraft(rd, ctxR).some((x) => x.level === "red"), "رسید سالم بی قرمز");
+ok(js(receiptAllocations(rd, ctxR.open)) === js([{ invoiceId: "i1", amount: 300n }, { invoiceId: "i2", amount: 400n }]), "تخصیص قدیمی‌ترین اول");
+ok(js(receiptAllocations({ ...rd, invoiceIds: ["i2"] }, ctxR.open)) === js([{ invoiceId: "i2", amount: 500n }]), "تخصیص به فاکتور انتخاب‌شده، زیادی علی‌الحساب");
+ok(checkReceiptDraft({ ...rd, treasuryId: "c" }, ctxR).some((x) => x.level === "red" && x.field === "treasury"), "کارت به کارت روی صندوق نقد قرمز");
+ok(checkReceiptDraft({ ...rd, target: "INSTALLMENT" }, ctxR).some((x) => x.level === "red" && x.field === "target"), "قسط انتخاب‌نشده قرمز");
+ok(sanitizeReceiptDraft({ method: "WALLET", trackingCode: "۱۲۳۴" }).method === "CARD_TRANSFER" && sanitizeReceiptDraft({ trackingCode: "۱۲۳۴" }).trackingCode === "1234", "پاک‌سازی رسید");

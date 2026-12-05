@@ -26,7 +26,7 @@ export const SMART_KIND_LABELS: Record<SmartKind, string> = {
 };
 
 /** نوع‌هایی که ثبتشان ساخته شده — بقیه در فازهای بعد (سند بخش «فازها») */
-export const READY_KINDS: SmartKind[] = ["PURCHASE_INVOICE"];
+export const READY_KINDS: SmartKind[] = ["PURCHASE_INVOICE", "ORG_PAYMENTS", "RECEIPT"];
 
 export const isSmartKind = (v: unknown): v is SmartKind => typeof v === "string" && v in SMART_KIND_LABELS;
 
@@ -125,6 +125,7 @@ export interface PurchaseDraft {
   note: string | null;
 }
 
+/** پیش‌نویس فاکتور خرید؛ فایل سازمان و رسید در draft-money.ts */
 export type SmartDraft = PurchaseDraft;
 
 export type FlagLevel = "red" | "amber" | "green";

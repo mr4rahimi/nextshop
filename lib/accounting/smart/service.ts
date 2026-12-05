@@ -20,16 +20,67 @@ import { createParty } from "../parties";
 import type { Actor } from "../ledger/post";
 import {
   big, checkDraft, draftAdditions, draftLines, draftTotals, emptyPurchaseDraft, hasRed, isSmartKind, READY_KINDS, sanitizeDraft,
-  SMART_KIND_LABELS, type Flag, type PurchaseDraft, type SmartKind, type SmartStatus,
+  SMART_KIND_LABELS, type CheckContext, type Flag, type PurchaseDraft, type SmartKind, type SmartStatus,
 } from "./draft";
+import {
+  checkOrgDraft, checkReceiptDraft, emptyReceiptDraft, orgTotal, sanitizeOrgDraft, sanitizeReceiptDraft,
+  type OrgCheckContext, type OrgDraft, type ReceiptCheckContext, type ReceiptDraft,
+} from "./draft-money";
 import { isImageName, isPdfName, isSheetName, MAX_PAGES, pageDataUrls, savePage, sha256, sheetText, type PageRef } from "./files";
 import { buildPurchaseDraft, checkContext, learn, matchLines, matchParty, refNote } from "./match";
+import { buildOrgDraft, orgContext, postOrg, recentPeriods, rematchOrg } from "./org";
 import { readDocument, type Extracted } from "./read";
+import { buildReceiptDraft, postReceipt, receiptContext, rematchReceipt } from "./receipt";
 import { needsManager, normalizeSmartSettings, type SmartSettings } from "./settings";
 
 type Tx = Prisma.TransactionClient;
 
 export const SMART_DOC_TYPE = "AccSmartDoc";
+
+// ── نوع‌ها ────────────────────────────────────────────────────────────────
+
+type AnyDraft = PurchaseDraft | OrgDraft | ReceiptDraft;
+type AnyContext = CheckContext | OrgCheckContext | ReceiptCheckContext;
+
+/** مجوز ثبت هر نوع (علاوه بر `ACC_SMART`) */
+const POST_PERM: Partial<Record<SmartKind, { perm: string; label: string }>> = {
+  PURCHASE_INVOICE: { perm: "ACC_PURCHASE", label: "فاکتور خرید" },
+  ORG_PAYMENTS: { perm: "ACC_TREASURY", label: "خزانه‌داری (دریافت و پرداخت)" },
+  RECEIPT: { perm: "ACC_TREASURY", label: "خزانه‌داری (دریافت و پرداخت)" },
+};
+
+function sanitizeFor(kind: string | null, raw: unknown): AnyDraft | null {
+  if (!raw) return null;
+  if (kind === "PURCHASE_INVOICE") return sanitizeDraft(raw);
+  if (kind === "ORG_PAYMENTS") return sanitizeOrgDraft(raw);
+  if (kind === "RECEIPT") return sanitizeReceiptDraft(raw);
+  return null;
+}
+
+/** پیش‌نویس تازه برای یک نوع از خروجی مدل (یا بی آن: خالی، فایل سازمان از خود اکسل) */
+async function buildFor(kind: SmartKind, doc: AccSmartDoc, x: Extracted | null): Promise<AnyDraft | null> {
+  if (kind === "PURCHASE_INVOICE") {
+    if (!x) return emptyPurchaseDraft();
+    const acc = await prisma.accSettings.findUnique({ where: { id: "singleton" }, select: { vatRateBp: true } });
+    return buildPurchaseDraft(prisma, x, acc?.vatRateBp ?? 1000);
+  }
+  if (kind === "ORG_PAYMENTS") return (await buildOrgDraft(prisma, doc, x)).draft;
+  if (kind === "RECEIPT") return x ? buildReceiptDraft(prisma, doc, x) : emptyReceiptDraft();
+  return null;
+}
+
+async function contextFor(doc: AccSmartDoc, d: AnyDraft, s: SmartSettings): Promise<{ ctx: AnyContext; flags: Flag[]; total: bigint }> {
+  if (d.kind === "ORG_PAYMENTS") {
+    const ctx = await orgContext(prisma, doc, d);
+    return { ctx, flags: checkOrgDraft(d, ctx), total: orgTotal(d) };
+  }
+  if (d.kind === "RECEIPT") {
+    const ctx = await receiptContext(prisma, doc, d);
+    return { ctx, flags: checkReceiptDraft(d, ctx), total: big(d.amount) };
+  }
+  const ctx = await checkContext(prisma, doc, d, s);
+  return { ctx, flags: checkDraft(d, ctx), total: draftTotals(d, ctx.vatEnabled).total };
+}
 
 // ── تنظیمات ───────────────────────────────────────────────────────────────
 
@@ -176,25 +227,46 @@ async function readDoc(id: string) {
   if (claim.count !== 1) return;
   const doc = await findDoc(prisma, id);
   const s = await getSmartSettings();
-  const acc = await prisma.accSettings.findUnique({ where: { id: "singleton" }, select: { sellerName: true, vatRateBp: true } });
+  const acc = await prisma.accSettings.findUnique({ where: { id: "singleton" }, select: { sellerName: true } });
   const hint = isSmartKind(doc.kindHint) ? doc.kindHint : null;
   try {
+    const pages = (Array.isArray(doc.pages) ? (doc.pages as unknown as PageRef[]) : []).slice(0, MAX_PAGES);
+    // اکسل فایل سازمان بی هوش مصنوعی (تصمیم ۶): اگر افرادش با مشتری‌های یک سازمان جور شدند
+    if (!pages.length && doc.sourceText && (hint === null || hint === "ORG_PAYMENTS")) {
+      const org = await buildOrgDraft(prisma, doc, null);
+      if (hint === "ORG_PAYMENTS" || (org.hits >= 2 && org.hits * 2 >= org.rows)) {
+        await prisma.accSmartDoc.update({
+          where: { id },
+          data: {
+            status: "READY",
+            kind: "ORG_PAYMENTS",
+            draft: org.draft as unknown as Prisma.InputJsonValue,
+            ...summaryOf(org.draft),
+            readAt: new Date(),
+            error: null,
+            log: withLog(doc, "سیستم", "خواندن اکسل", `${SMART_KIND_LABELS.ORG_PAYMENTS}، ${faNum(org.rows)} ردیف، ${faNum(org.hits)} نفر شناخته شد`),
+          },
+        });
+        return;
+      }
+    }
     const ai = await getAiSettings();
     if (!s.aiEnabled || !ai.apiKey) {
       const kind = hint ?? "PURCHASE_INVOICE";
+      const draft = await buildFor(kind, doc, null);
       await prisma.accSmartDoc.update({
         where: { id },
         data: {
           status: "READY",
           kind,
-          draft: (kind === "PURCHASE_INVOICE" ? emptyPurchaseDraft() : null) as unknown as Prisma.InputJsonValue,
+          draft: (draft ?? undefined) as unknown as Prisma.InputJsonValue,
+          ...summaryOf(draft),
           error: !s.aiEnabled ? "خواندن خودکار در تنظیمات ثبت هوشمند خاموش است؛ پیش‌نویس را دستی پر کنید" : "کلید هوش مصنوعی تنظیم نشده؛ پیش‌نویس را دستی پر کنید",
           readAt: new Date(),
         },
       });
       return;
     }
-    const pages = (Array.isArray(doc.pages) ? (doc.pages as unknown as PageRef[]) : []).slice(0, MAX_PAGES);
     if (!pages.length && !doc.sourceText) throw new AccError("نه عکسی از مدرک هست نه متنی");
     const images = await pageDataUrls(pages);
     const { extracted, usage } = await readDocument({
@@ -207,7 +279,8 @@ async function readDoc(id: string) {
       model: s.model,
     });
     const kind: SmartKind = hint ?? extracted.kind;
-    const draft = kind === "PURCHASE_INVOICE" ? await buildPurchaseDraft(prisma, extracted, acc?.vatRateBp ?? 1000) : null;
+    const draft = await buildFor(kind, doc, extracted);
+    const count = kind === "ORG_PAYMENTS" ? `${faNum(extracted.people.length)} نفر` : kind === "PURCHASE_INVOICE" ? `${faNum(extracted.lines.length)} ردیف` : extracted.total ? `${formatAmount(extracted.total)} ${extracted.currency === "RIAL" ? "ریال" : "تومان"}` : "";
     await prisma.accSmartDoc.update({
       where: { id },
       data: {
@@ -221,7 +294,7 @@ async function readDoc(id: string) {
         aiMs: usage.ms,
         readAt: new Date(),
         error: null,
-        log: withLog(doc, "سیستم", "خواندن", `${SMART_KIND_LABELS[kind]}، ${faNum(extracted.lines.length)} ردیف، ${(usage.ms / 1000).toFixed(0)} ثانیه`),
+        log: withLog(doc, "سیستم", "خواندن", [SMART_KIND_LABELS[kind], count, `${faNum(Math.round(usage.ms / 1000))} ثانیه`].filter(Boolean).join("، ")),
       },
     });
   } catch (e) {
@@ -230,8 +303,11 @@ async function readDoc(id: string) {
   }
 }
 
-function summaryOf(d: PurchaseDraft | null): Pick<Prisma.AccSmartDocUpdateInput, "partyId" | "docRef" | "docDate" | "total"> {
+function summaryOf(d: AnyDraft | null): Pick<Prisma.AccSmartDocUpdateInput, "partyId" | "docRef" | "docDate" | "total"> {
   if (!d) return {};
+  const docDate = d.date ? new Date(`${d.date}T00:00:00.000Z`) : null;
+  if (d.kind === "ORG_PAYMENTS") return { partyId: null, docRef: d.trackingCode?.trim() || null, docDate, total: orgTotal(d) || null };
+  if (d.kind === "RECEIPT") return { partyId: d.partyId, docRef: d.trackingCode?.trim() || null, docDate, total: big(d.amount) || null };
   return {
     partyId: d.partyId,
     docRef: d.docRef?.trim() || null,
@@ -245,16 +321,18 @@ function summaryOf(d: PurchaseDraft | null): Pick<Prisma.AccSmartDocUpdateInput,
 export async function smartDocView(id: string, access: StaffAccess) {
   const doc = await findDoc(prisma, id);
   const s = await getSmartSettings();
-  const draft = doc.kind === "PURCHASE_INVOICE" && doc.draft ? sanitizeDraft(doc.draft) : null;
-  const ctx = draft ? await checkContext(prisma, doc, draft, s) : null;
-  const flags = draft && ctx ? checkDraft(draft, ctx) : [];
+  const draft = sanitizeFor(doc.kind, doc.draft);
+  const checked = draft ? await contextFor(doc, draft, s) : null;
+  const ctx = checked?.ctx ?? null;
+  const flags = checked?.flags ?? [];
   const [files, result] = await Promise.all([
     listAttachments(prisma, (doc.resultType ?? SMART_DOC_TYPE) as "AccSmartDoc", doc.resultId ?? doc.id),
-    doc.resultType === "AccInvoice" && doc.resultId ? prisma.accInvoice.findUnique({ where: { id: doc.resultId }, select: { id: true, number: true, total: true, status: true } }) : null,
+    resultOf(doc),
   ]);
   const pages = Array.isArray(doc.pages) ? (doc.pages as unknown as PageRef[]) : [];
-  const total = draft && ctx ? draftTotals(draft, ctx.vatEnabled).total : 0n;
+  const total = checked?.total ?? 0n;
   const isSubmitter = isOwnRequest(doc, access);
+  const post = POST_PERM[(doc.kind ?? "OTHER") as SmartKind];
   return {
     doc: { ...doc, draft: undefined, sourceText: doc.sourceText ? doc.sourceText.slice(0, 3000) : null },
     pages: pages.map((p, i) => ({ url: `/api/admin/accounting/smart/${doc.id}/page/${i + 1}`, w: p.w, h: p.h })),
@@ -264,16 +342,32 @@ export async function smartDocView(id: string, access: StaffAccess) {
     flags,
     result,
     settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled },
+    periods: doc.kind === "ORG_PAYMENTS" ? recentPeriods() : undefined,
+    postPermLabel: post?.label ?? null,
     needsManager: needsManager(s, total) && !can(access, "ACC_APPROVE"),
     can: {
       edit: can(access, "ACC_SMART") && (doc.status === "READY" || doc.status === "FAILED"),
-      post: can(access, "ACC_PURCHASE"),
+      post: !!post && can(access, post.perm),
       approve: can(access, "ACC_APPROVE") && doc.status === "AWAITING" && !isSubmitter,
       selfApprove: can(access, "ACC_APPROVE"),
-      createParty: can(access, "ACC_PARTY_MANAGE") || can(access, "ACC_PURCHASE"),
+      createParty: can(access, "ACC_PARTY_MANAGE") || can(access, doc.kind === "PURCHASE_INVOICE" ? "ACC_PURCHASE" : "ACC_TREASURY"),
       createItem: can(access, "ACC_INVENTORY") || can(access, "ACC_PURCHASE"),
     },
   };
+}
+
+/** سند نهایی برای نمایش: فاکتور خرید یا دریافت (فایل سازمان و رسید) */
+async function resultOf(doc: AccSmartDoc) {
+  if (!doc.resultId) return null;
+  if (doc.resultType === "AccInvoice") {
+    const r = await prisma.accInvoice.findUnique({ where: { id: doc.resultId }, select: { id: true, number: true, total: true, status: true } });
+    return r ? { ...r, kind: "invoice" as const, label: `فاکتور خرید ${faNum(r.number ?? 0)}`, href: `/admin/accounting/invoices/${r.id}` } : null;
+  }
+  if (doc.resultType === "AccMoneyDoc") {
+    const r = await prisma.accMoneyDoc.findUnique({ where: { id: doc.resultId }, select: { id: true, number: true, total: true, status: true } });
+    return r ? { ...r, kind: "money" as const, label: `دریافت ${faNum(r.number)}`, href: `/admin/accounting/money/${r.id}` } : null;
+  }
+  return null;
 }
 
 export async function listSmartDocs(f: { status?: string | null; q?: string | null; take?: number }) {
@@ -313,8 +407,8 @@ export async function listSmartDocs(f: { status?: string | null; q?: string | nu
 export async function saveSmartDraft(id: string, raw: unknown, actor: Actor) {
   const doc = await findDoc(prisma, id);
   if (doc.status !== "READY" && doc.status !== "FAILED") throw new AccError("این مدرک دیگر ویرایش نمی‌شود", 409);
-  if (doc.kind !== "PURCHASE_INVOICE") throw new AccError("ثبت این نوع مدرک هنوز ساخته نشده است");
-  const draft = sanitizeDraft(raw);
+  const draft = sanitizeFor(doc.kind, raw);
+  if (!draft) throw new AccError("ثبت این نوع مدرک هنوز ساخته نشده است");
   await transition(prisma, id, ["READY", "FAILED"], {
     status: "READY",
     draft: draft as unknown as Prisma.InputJsonValue,
@@ -327,11 +421,7 @@ export async function saveSmartDraft(id: string, raw: unknown, actor: Actor) {
 export async function changeKind(id: string, kind: SmartKind, actor: Actor) {
   const doc = await findDoc(prisma, id);
   if (doc.status !== "READY" && doc.status !== "FAILED") throw new AccError("این مدرک دیگر ویرایش نمی‌شود", 409);
-  const acc = await prisma.accSettings.findUnique({ where: { id: "singleton" }, select: { vatRateBp: true } });
-  let draft: PurchaseDraft | null = null;
-  if (kind === "PURCHASE_INVOICE") {
-    draft = doc.extracted ? await buildPurchaseDraft(prisma, doc.extracted as unknown as Extracted, acc?.vatRateBp ?? 1000) : emptyPurchaseDraft();
-  }
+  const draft = await buildFor(kind, doc, (doc.extracted ?? null) as unknown as Extracted | null);
   await transition(prisma, id, ["READY", "FAILED"], {
     status: "READY",
     kind,
@@ -345,6 +435,8 @@ export async function changeKind(id: string, kind: SmartKind, actor: Actor) {
 export async function rematch(id: string, raw: unknown, actor: Actor) {
   const doc = await findDoc(prisma, id);
   if (doc.status !== "READY") throw new AccError("این مدرک دیگر ویرایش نمی‌شود", 409);
+  if (doc.kind === "ORG_PAYMENTS") return saveSmartDraft(id, await rematchOrg(prisma, doc, sanitizeOrgDraft(raw)), actor);
+  if (doc.kind === "RECEIPT") return saveSmartDraft(id, await rematchReceipt(prisma, doc, sanitizeReceiptDraft(raw)), actor);
   const d = sanitizeDraft(raw);
   if (!d.partyId || d.partyMatch === null) Object.assign(d, await matchParty(prisma, d.printed));
   const keep = d.lines.map((l) => l.match === "manual" || l.match === "new" || !!l.accountId);
@@ -435,14 +527,39 @@ async function postInvoice(tx: Tx, doc: AccSmartDoc, d: PurchaseDraft, actor: Ac
   return inv;
 }
 
-async function assertReady(doc: AccSmartDoc, s: SmartSettings): Promise<{ draft: PurchaseDraft; flags: Flag[]; total: bigint }> {
-  if (doc.kind !== "PURCHASE_INVOICE" || !READY_KINDS.includes(doc.kind as SmartKind)) throw new AccError(`ثبت «${SMART_KIND_LABELS[(doc.kind as SmartKind) ?? "OTHER"]}» هنوز ساخته نشده است`);
-  if (!doc.draft) throw new AccError("پیش‌نویسی برای ثبت نیست");
-  const draft = sanitizeDraft(doc.draft);
-  const ctx = await checkContext(prisma, doc, draft, s);
-  const flags = checkDraft(draft, ctx);
+interface Ready {
+  draft: AnyDraft;
+  ctx: AnyContext;
+  flags: Flag[];
+  total: bigint;
+}
+
+async function assertReady(doc: AccSmartDoc, s: SmartSettings): Promise<Ready> {
+  if (!READY_KINDS.includes(doc.kind as SmartKind)) throw new AccError(`ثبت «${SMART_KIND_LABELS[(doc.kind as SmartKind) ?? "OTHER"]}» هنوز ساخته نشده است`);
+  const draft = sanitizeFor(doc.kind, doc.draft);
+  if (!draft) throw new AccError("پیش‌نویسی برای ثبت نیست");
+  const { ctx, flags, total } = await contextFor(doc, draft, s);
   if (hasRed(flags)) throw new AccError(`پیش از تأیید این موارد را درست کنید: ${flags.filter((f) => f.level === "red").map((f) => f.msg).join("؛ ")}`);
-  return { draft, flags, total: draftTotals(draft, ctx.vatEnabled).total };
+  return { draft, ctx, flags, total };
+}
+
+export interface PostResult {
+  resultType: "AccInvoice" | "AccMoneyDoc";
+  resultId: string;
+  label: string;
+}
+
+/** ثبت نهایی از مسیر عادی همان نوع؛ پیوست‌ها به سند نهایی می‌روند */
+async function postDoc(tx: Tx, doc: AccSmartDoc, r: Ready, actor: Actor): Promise<PostResult> {
+  if (r.draft.kind === "PURCHASE_INVOICE") {
+    const inv = await postInvoice(tx, doc, r.draft, actor);
+    return { resultType: "AccInvoice", resultId: inv.id, label: `فاکتور خرید ${faNum(inv.number ?? 0)}` };
+  }
+  const out = r.draft.kind === "ORG_PAYMENTS"
+    ? await postOrg(tx, doc, r.draft, r.ctx as OrgCheckContext, actor)
+    : await postReceipt(tx, doc, r.draft, r.ctx as ReceiptCheckContext, actor);
+  await tx.accAttachment.updateMany({ where: { docType: SMART_DOC_TYPE, docId: doc.id, deletedAt: null }, data: { docType: "AccMoneyDoc", docId: out.moneyDocId } });
+  return { resultType: "AccMoneyDoc", resultId: out.moneyDocId, label: out.label };
 }
 
 /**
@@ -450,19 +567,21 @@ async function assertReady(doc: AccSmartDoc, s: SmartSettings): Promise<{ draft:
  * ندارد) پیش‌اجرا و `AWAITING`؛ وگرنه همان‌جا ثبت.
  */
 export async function submitDoc(id: string, raw: unknown, access: StaffAccess, actor: Actor) {
-  if (!can(access, "ACC_PURCHASE")) throw new AccError("ثبت فاکتور خرید مجوز «فاکتور خرید» می‌خواهد", 403);
   if (raw) await saveSmartDraft(id, raw, actor);
   const doc = await findDoc(prisma, id);
+  const perm = POST_PERM[(doc.kind ?? "OTHER") as SmartKind];
+  if (perm && !can(access, perm.perm)) throw new AccError(`ثبت «${SMART_KIND_LABELS[doc.kind as SmartKind]}» مجوز «${perm.label}» می‌خواهد`, 403);
   if (doc.status !== "READY") throw new AccError("این مدرک آماده‌ی تأیید نیست", 409);
   const s = await getSmartSettings();
-  const { draft, total } = await assertReady(doc, s);
+  const ready = await assertReady(doc, s);
+  const total = ready.total;
   const manager = needsManager(s, total) && !can(access, "ACC_APPROVE");
 
   if (manager) {
     // پیش‌اجرا: ایراد ثبت (تاریخ قفل، سال مالی، کالای غیرفعال) همین حالا به حسابدار گفته شود
     try {
       await prisma.$transaction(async (tx) => {
-        await postInvoice(tx, doc, draft, actor);
+        await postDoc(tx, doc, ready, actor);
         throw new Rollback();
       }, { timeout: 60_000 });
     } catch (e) {
@@ -476,10 +595,10 @@ export async function submitDoc(id: string, raw: unknown, access: StaffAccess, a
       rejectNote: null,
       log: withLog(doc, actor.name, "تأیید حسابدار — فرستاده برای مدیر", `${formatAmount(total)} تومان`),
     });
-    return { status: "AWAITING" as const, invoiceId: null };
+    return { status: "AWAITING" as const, resultType: null, resultId: null, label: null };
   }
 
-  const inv = await prisma.$transaction(async (tx) => {
+  const res = await prisma.$transaction(async (tx) => {
     await transition(tx, id, ["READY"], {
       status: "POSTED",
       submittedById: actor.id ?? null,
@@ -489,11 +608,11 @@ export async function submitDoc(id: string, raw: unknown, access: StaffAccess, a
       approvedByName: actor.name,
       approvedAt: new Date(),
     });
-    const inv = await postInvoice(tx, doc, draft, actor);
-    await tx.accSmartDoc.update({ where: { id }, data: { resultType: "AccInvoice", resultId: inv.id, log: withLog(doc, actor.name, "تأیید و ثبت", `فاکتور خرید ${faNum(inv.number ?? 0)}`) } });
-    return inv;
-  }, { timeout: 60_000 });
-  return { status: "POSTED" as const, invoiceId: inv.id, number: inv.number };
+    const r = await postDoc(tx, doc, ready, actor);
+    await tx.accSmartDoc.update({ where: { id }, data: { resultType: r.resultType, resultId: r.resultId, log: withLog(doc, actor.name, "تأیید و ثبت", r.label) } });
+    return r;
+  }, { timeout: 120_000 });
+  return { status: "POSTED" as const, ...res };
 }
 
 /** تأیید مدیر — ثبت به نام حسابدار، تأییدکننده روی مدرک */
@@ -502,16 +621,17 @@ export async function approveDoc(id: string, access: StaffAccess, actor: Actor) 
   const doc = await findDoc(prisma, id);
   if (doc.status !== "AWAITING") throw new AccError("این مدرک منتظر تأیید نیست", 409);
   if (isOwnRequest(doc, access)) throw new AccError("درخواست خودتان را نمی‌توانید تأیید کنید", 403);
+  // مجوز ثبت همان نوع را حسابدار هنگام تأیید داشت؛ مدیر فقط «تأیید نفر دوم» می‌خواهد (مثل approvals.ts)
   const s = await getSmartSettings();
-  const { draft } = await assertReady(doc, s);
+  const ready = await assertReady(doc, s);
   const requester: Actor = { id: doc.submittedById ?? null, name: doc.submittedByName ?? doc.createdByName };
-  const inv = await prisma.$transaction(async (tx) => {
+  const res = await prisma.$transaction(async (tx) => {
     await transition(tx, id, ["AWAITING"], { status: "POSTED", approvedById: actor.id ?? null, approvedByName: actor.name, approvedAt: new Date() });
-    const inv = await postInvoice(tx, doc, draft, requester);
-    await tx.accSmartDoc.update({ where: { id }, data: { resultType: "AccInvoice", resultId: inv.id, log: withLog(doc, actor.name, "تأیید مدیر و ثبت", `فاکتور خرید ${faNum(inv.number ?? 0)}`) } });
-    return inv;
-  }, { timeout: 60_000 });
-  return { status: "POSTED" as const, invoiceId: inv.id, number: inv.number };
+    const r = await postDoc(tx, doc, ready, requester);
+    await tx.accSmartDoc.update({ where: { id }, data: { resultType: r.resultType, resultId: r.resultId, log: withLog(doc, actor.name, "تأیید مدیر و ثبت", r.label) } });
+    return r;
+  }, { timeout: 120_000 });
+  return { status: "POSTED" as const, ...res };
 }
 
 /** مدیر برمی‌گرداند — دوباره آماده‌ی بازبینی با دلیل */
