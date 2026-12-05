@@ -121,6 +121,25 @@ export default function SmartSettingsCard({ readOnly }: { readOnly: boolean }) {
                 {!d.models.some((m) => m.value === s.model) && <option value={s.model}>{s.model}</option>}
               </select>
             </Field>
+            <div className="sm:col-span-2 rounded-xl border border-gray-100 dark:border-white/10 p-3 space-y-2">
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-1" checked={s.crossCheck} disabled={readOnly || !s.aiEnabled} onChange={(e) => setS({ ...s, crossCheck: e.target.checked })} />
+                <span>
+                  خواندن دوگانه (پیشنهادی)
+                  <span className="block text-[11px] text-gray-400 leading-5">
+                    هر مدرک همزمان با یک مدل دوم هم خوانده می‌شود؛ هر جا دو مدل در رقم، کد، فروشنده، شماره یا تاریخ فرق داشتند، آن خانه زرد می‌شود و هر دو مقدار کنارش می‌آید. جایی که هر دو یکی خوانده‌اند تقریباً مطمئن است. هزینه با Gemini Flash حدود ۱۵٪ بیشتر از یک خواندن است.
+                  </span>
+                </span>
+              </label>
+              {s.crossCheck && (
+                <Field label="مدل خواندن دوم" hint="بهتر است از خانواده‌ی دیگری باشد تا اشتباه‌هایش شبیه مدل اصلی نباشد.">
+                  <select className={inputCls} value={s.crossModel} disabled={readOnly || !s.aiEnabled} onChange={(e) => setS({ ...s, crossModel: e.target.value })}>
+                    {d.models.filter((m) => m.value !== s.model).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                    {(s.crossModel === s.model || !d.models.some((m) => m.value === s.crossModel)) && <option value={s.crossModel}>{s.crossModel === s.model ? "— مدل دیگری انتخاب کنید —" : s.crossModel}</option>}
+                  </select>
+                </Field>
+              )}
+            </div>
             <Field label="هشدار تغییر قیمت (درصد)" hint="فی کالایی که این‌قدر با آخرین خریدش فرق دارد زرد می‌شود.">
               <input
                 className={`${inputCls} !w-32 text-left`}

@@ -21,6 +21,7 @@ import { normalizePhone } from "@/lib/club/phone";
 import { addAttachment } from "../attachments";
 import type { Actor } from "../ledger/post";
 import { faNum } from "../money";
+import { lowResPages } from "./cross";
 import { isImageName, isPdfName, isSheetName, MAX_PAGES, savePage, sha256, sheetText, type PageRef } from "./files";
 import type { Extracted } from "./read";
 import { normalizeSmartSettings, type SmartSettings } from "./settings";
@@ -75,8 +76,10 @@ export const hasBotFile = (msg: BotMessage) => !!(msg.photo?.length || msg.docum
 
 const reply = (cfg: BaleConfig, chatId: number, text: string, extra?: Record<string, unknown>) => sendBaleMessage(cfg, chatId, text, extra).catch(() => {});
 
+export const BOT_LOW_RES_TIP = "از نزدیک‌تر و فقط از جدول عکس بگیرید، یا عکس را «به‌صورت فایل» (سند) بفرستید تا فشرده نشود";
+
 export const BOT_DOC_HELP =
-  "📄 ارسال فاکتور یا رسید\n\nعکس یا فایل PDF فاکتور، رسید واریز، عکس چک یا قبض را همین‌جا بفرستید (هر مدرک یک پیام؛ صفحه‌های یک فاکتور را با هم به صورت آلبوم بفرستید).\nاگر توضیحی دارید زیر عکس بنویسید.\n\nپس از بررسی و ثبت، همین‌جا خبرتان می‌کنیم.";
+  "📄 ارسال فاکتور یا رسید\n\nعکس یا فایل PDF فاکتور، رسید واریز، عکس چک یا قبض را همین‌جا بفرستید (هر مدرک یک پیام؛ صفحه‌های یک فاکتور را با هم به صورت آلبوم بفرستید).\nاگر توضیحی دارید زیر عکس بنویسید.\nبرای خواندن دقیق‌تر، عکس فاکتور را «به‌صورت فایل» بفرستید یا از نزدیک فقط از جدول عکس بگیرید.\n\nپس از بررسی و ثبت، همین‌جا خبرتان می‌کنیم.";
 
 /**
  * پیام عکس/فایل. `true` = رسیدگی شد (پاسخ داده شد)؛ `false` = ثبت هوشمند ربات خاموش است.
@@ -122,14 +125,14 @@ export async function handleSmartBotFile(cfg: BaleConfig, msg: BotMessage): Prom
         const same = await tx.accSmartDoc.findFirst({ where: { mediaGroup: msg.media_group_id, senderChatId: chat }, select: { id: true, number: true, status: true, pages: true, note: true } });
         if (same && same.status === "QUEUED" && isImageName(f.name)) {
           const pages = (Array.isArray(same.pages) ? (same.pages as unknown as PageRef[]) : []);
-          if (pages.length >= MAX_PAGES) return { id: same.id, number: same.number, fresh: false, pdf: false };
+          if (pages.length >= MAX_PAGES) return { id: same.id, number: same.number, fresh: false, pdf: false, lowRes: false };
           await addAttachment(tx, "AccSmartDoc", same.id, file, null, actor);
           const page = await savePage(same.id, pages.length, bytes);
           await tx.accSmartDoc.update({
             where: { id: same.id },
             data: { pages: [...pages, page] as unknown as Prisma.InputJsonValue, ...(caption && !same.note ? { note: caption } : {}) },
           });
-          return { id: same.id, number: same.number, fresh: false, pdf: false };
+          return { id: same.id, number: same.number, fresh: false, pdf: false, lowRes: false };
         }
       }
       const pdf = isPdfName(f.name);
@@ -150,11 +153,13 @@ export async function handleSmartBotFile(cfg: BaleConfig, msg: BotMessage): Prom
         },
       });
       await addAttachment(tx, "AccSmartDoc", doc.id, file, null, actor);
+      let lowRes = false;
       if (isImageName(f.name)) {
         const page = await savePage(doc.id, 0, bytes);
+        lowRes = lowResPages([page]).length > 0;
         await tx.accSmartDoc.update({ where: { id: doc.id }, data: { pages: [page] as unknown as Prisma.InputJsonValue } });
       }
-      return { id: doc.id, number: doc.number, fresh: true, pdf };
+      return { id: doc.id, number: doc.number, fresh: true, pdf, lowRes };
     }, { timeout: 60_000 });
 
     if (!out.pdf) {
@@ -165,6 +170,8 @@ export async function handleSmartBotFile(cfg: BaleConfig, msg: BotMessage): Prom
     }
     if (out.fresh) {
       const lines = [`✅ مدرک شما با شماره‌ی پیگیری ${faNum(out.number)} دریافت شد.`, "پس از بررسی ثبت می‌شود و همین‌جا خبرتان می‌کنیم."];
+      // عکسِ «عکس» در پیام‌رسان فشرده می‌شود (۱۲۸۰ پیکسل) و رقم‌های ریز جدول خوانا نمی‌ماند
+      if (out.lowRes) lines.push("", `⚠️ عکس کم‌کیفیت رسید و ممکن است رقم‌هایش درست خوانده نشود. اگر می‌شود همین مدرک را دوباره بفرستید: ${BOT_LOW_RES_TIP}.`);
       if (!phone) {
         lines.push("", "برای اینکه بدانیم این مدرک از طرف کیست، لطفاً شماره‌ی موبایلتان را با دکمه‌ی پایین بفرستید.");
         await reply(cfg, chatId, lines.join("\n"), { reply_markup: contactKeyboard("ارسال شماره موبایل") });

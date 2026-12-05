@@ -121,6 +121,8 @@ export interface ReadInput {
   ourName: string | null;
   apiKey: string;
   model: string;
+  /** عکس کم‌وضوح است (`lowResPages`) — مدل به‌جای حدس زدن null بدهد */
+  lowRes?: boolean;
 }
 
 export interface ReadUsage {
@@ -316,6 +318,9 @@ export async function readDocument(input: ReadInput): Promise<{ extracted: Extra
     input.ourName ? `Our business (the buyer on purchase invoices): ${input.ourName}` : null,
     input.kindHint ? `The uploader says this document is: ${input.kindHint}` : "The uploader did not say what this document is; detect it.",
     input.note ? `Uploader's note: ${input.note}` : null,
+    input.lowRes
+      ? "The image is LOW RESOLUTION (a compressed phone photo): small digits may be only a few pixels. Read only what is clearly legible; for any digit, code or name you are not sure of, use null and add a warning — a wrong guess is worse than an empty field."
+      : null,
     input.images.length > 1 ? `There are ${input.images.length} images: consecutive pages (or overlapping parts) of the same document.` : null,
     input.text
       ? `Text extracted from the file follows (from a PDF text layer or a spreadsheet; Persian word order may be scrambled — trust the images for layout, use this text to confirm digits):\n<<<\n${input.text.slice(0, 30_000)}\n>>>`

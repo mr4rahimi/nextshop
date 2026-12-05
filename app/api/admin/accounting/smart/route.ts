@@ -6,6 +6,7 @@ import { AccError, accErrorResponse } from "@/lib/accounting/errors";
 import { actorOf } from "@/lib/accounting/api";
 import { faNum } from "@/lib/accounting/money";
 import { isSmartKind } from "@/lib/accounting/smart/draft";
+import { lowResPages } from "@/lib/accounting/smart/cross";
 import { createSmartDoc, enqueueRead, getSmartSettings, listSmartDocs, recoverStuck } from "@/lib/accounting/smart/service";
 
 export const runtime = "nodejs";
@@ -29,7 +30,7 @@ export async function GET(req: Request) {
     return NextResponse.json(
       serialize({
         ...data,
-        settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled, model: s.model, botEnabled: s.botEnabled },
+        settings: { approval: s.approval, threshold: s.threshold, aiEnabled: s.aiEnabled, model: s.model, crossCheck: s.crossCheck, botEnabled: s.botEnabled },
         can: { upload: can(guard.access, "ACC_SMART"), approve: can(guard.access, "ACC_APPROVE"), settings: can(guard.access, "ACC_SETTINGS"), purchase: can(guard.access, "ACC_PURCHASE") },
       }),
     );
@@ -72,7 +73,9 @@ export async function POST(req: Request) {
       entityTitle: `ثبت هوشمند ${doc.number}`,
       summary: `آپلود مدرک ${faNum(doc.number)} برای ثبت هوشمند: ${files.map((f) => f.name).join("، ")}`,
     });
-    return NextResponse.json(serialize({ ok: true, id: doc.id, number: doc.number }));
+    // عکس کم‌وضوح: همین حالا بگوییم تا اگر می‌شود عکس بهتری بفرستد
+    const low = lowResPages(Array.isArray(doc.pages) ? (doc.pages as unknown as { w: number; h: number }[]) : []);
+    return NextResponse.json(serialize({ ok: true, id: doc.id, number: doc.number, lowRes: low.length > 0 }));
   } catch (e) {
     return accErrorResponse(e, "[acc-smart]");
   }

@@ -8,6 +8,7 @@
  */
 
 import Link from "next/link";
+import { crossFlags, type CrossCheck } from "@/lib/accounting/smart/cross";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, CircleAlert, ExternalLink, Loader2, RefreshCw, RotateCcw, Trash2, UserPlus, Wand2, ZoomIn, ZoomOut } from "lucide-react";
 import JalaliDatePicker from "@/components/admin/JalaliDatePicker";
@@ -70,6 +71,9 @@ interface View {
   draft: AnyDraft | null;
   ctx: AnyCtx | null;
   flags: Flag[];
+  /** هشدارهایی که مرورگر حساب نمی‌کند (ربات، کیفیت عکس) */
+  extraFlags: Flag[];
+  cross: CrossCheck | null;
   result: { id: string; number: number | null; total: string; status: string; kind: "invoice" | "money" | "recon"; label: string; href: string } | null;
   links: { label: string; href: string }[];
   next: { id: string; number: number; status: SmartStatus } | null;
@@ -183,12 +187,15 @@ export default function SmartReviewClient({ id }: { id: string }) {
 
   const flags = useMemo(() => {
     if (!anyDraft || !anyCtx) return v?.flags ?? [];
-    if (anyDraft.kind === "ORG_PAYMENTS") return checkOrgDraft(anyDraft, anyCtx as OrgCheckContext);
-    if (isMoneyKind(anyDraft.kind)) return checkReceiptDraft(anyDraft as ReceiptDraft, anyCtx as ReceiptCheckContext);
-    if (anyDraft.kind === "EXPENSE") return checkExpenseDraft(anyDraft, anyCtx as ExpenseCheckContext);
-    if (anyDraft.kind === "BANK_STATEMENT") return checkStatementDraft(anyDraft, anyCtx as StatementCheckContext);
-    return checkDraft(anyDraft as PurchaseDraft, anyCtx as CheckContext);
-  }, [anyDraft, anyCtx, v?.flags]);
+    const live = (() => {
+      if (anyDraft.kind === "ORG_PAYMENTS") return checkOrgDraft(anyDraft, anyCtx as OrgCheckContext);
+      if (isMoneyKind(anyDraft.kind)) return checkReceiptDraft(anyDraft as ReceiptDraft, anyCtx as ReceiptCheckContext);
+      if (anyDraft.kind === "EXPENSE") return checkExpenseDraft(anyDraft, anyCtx as ExpenseCheckContext);
+      if (anyDraft.kind === "BANK_STATEMENT") return checkStatementDraft(anyDraft, anyCtx as StatementCheckContext);
+      return checkDraft(anyDraft as PurchaseDraft, anyCtx as CheckContext);
+    })();
+    return [...live, ...crossFlags(anyDraft, v?.cross), ...(v?.extraFlags ?? [])];
+  }, [anyDraft, anyCtx, v?.flags, v?.cross, v?.extraFlags]);
   const totals = useMemo(() => (draft && ctx ? draftTotals(draft, ctx.vatEnabled) : null), [draft, ctx]);
   const liveTotal = anyDraft?.kind === "ORG_PAYMENTS"
     ? orgTotal(anyDraft)

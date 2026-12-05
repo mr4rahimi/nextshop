@@ -5,6 +5,7 @@
  * آپلود (کشیدن و رها کردن، دوربین گوشی) + صف مدرک‌ها با وضعیت. هر مدرک بعد از خواندن در صفحه‌ی بازبینی باز می‌شود.
  */
 
+import { LOW_RES_TIP } from "@/lib/accounting/smart/cross";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, ExternalLink, FileUp, Loader2, Settings2, Sparkles } from "lucide-react";
@@ -67,6 +68,8 @@ interface Job {
   msg?: string;
   /** مدرک ساخته‌شده — پیوند مستقیم کنار پیام */
   id?: string;
+  /** عکس کم‌وضوح رسید */
+  warn?: string;
 }
 
 export default function SmartInboxClient() {
@@ -150,9 +153,9 @@ export default function SmartInboxClient() {
       if (note.trim()) form.append("note", note.trim());
       setJob(key, { state: "send" });
       const r = await fetch("/api/admin/accounting/smart", { method: "POST", body: form });
-      const j = (await r.json().catch(() => ({}))) as { error?: string; number?: number; id?: string };
+      const j = (await r.json().catch(() => ({}))) as { error?: string; number?: number; id?: string; lowRes?: boolean };
       if (!r.ok) throw new Error(j.error ?? "آپلود نشد");
-      setJob(key, { state: "done", msg: `مدرک ${faNum(j.number ?? 0)} در صف خواندن`, id: j.id });
+      setJob(key, { state: "done", msg: `مدرک ${faNum(j.number ?? 0)} در صف خواندن`, id: j.id, warn: j.lowRes ? `عکس کم‌وضوح است و ممکن است رقم‌ها اشتباه خوانده شوند؛ ${LOW_RES_TIP}.` : undefined });
     } catch (e) {
       setJob(key, { state: "error", msg: (e as Error).message || "آماده نشد" });
     }
@@ -257,13 +260,14 @@ export default function SmartInboxClient() {
           {!!jobs.length && (
             <ul className="mt-3 space-y-1.5">
               {jobs.map((j) => (
-                <li key={j.key} className="flex items-center gap-2 text-xs">
+                <li key={j.key} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                   {(j.state === "prep" || j.state === "send") && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />}
                   <span className="truncate text-gray-700 dark:text-gray-200">{j.label}</span>
                   <span className={`shrink-0 ${j.state === "error" ? "text-red-600" : j.state === "done" ? "text-emerald-600" : "text-gray-400"}`}>
                     {j.state === "prep" ? "آماده‌سازی…" : j.state === "send" ? "در حال آپلود…" : j.msg}
                   </span>
                   {j.id && <Link href={`/admin/accounting/smart/${j.id}`} className="shrink-0 text-blue-600 font-bold">باز کردن ←</Link>}
+                  {j.warn && <span className="basis-full text-[11px] leading-5 text-amber-700 dark:text-amber-400">⚠️ {j.warn}</span>}
                 </li>
               ))}
             </ul>

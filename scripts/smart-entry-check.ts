@@ -114,3 +114,30 @@ ok(bankEvidenceFlag({ status: "amount", count: 2 }, "RECEIPT")?.level === "amber
 ok(bankEvidenceFlag({ status: "ref" }, "CHEQUE") === null && bankEvidenceFlag({ status: "cash" }, "RECEIPT") === null, "چک و نقد نشانه‌ی بانکی ندارند");
 ok(nm(normalizeSmartSettings({ approval: "ACCOUNTANT" }), 1n, "PANEL", "RECEIPT") && nm(normalizeSmartSettings({}), 1n, "PANEL", "CHEQUE") && !nm(normalizeSmartSettings({ receiptManager: false }), 1n, "PANEL", "RECEIPT"), "رسید و چک همیشه مدیر (قابل خاموش کردن)");
 ok(normalizeSmartSettings({ botManagers: [{ userId: "u", chatId: "1", name: "n" }, { bad: 1 }] }).botManagers.length === 1, "فهرست مدیرهای ربات پاک‌سازی می‌شود");
+
+// ── خواندن دوگانه و کیفیت عکس (فاکتور واقعی: Sonnet فروشنده را خریدار و ۴۳۵۸ را ۴۲۵۸ خواند) ──
+import { compareExtracted, crossFlags, lowResPages, qualityFlags, sameName, withSnapshots } from "@/lib/accounting/smart/cross";
+import { crossModelOf } from "@/lib/accounting/smart/settings";
+const xr = (code: string | null, qty: number, price: string) => ({ code, title: "تیشرت", unit: "عدد", qty, unitPrice: price, total: String(BigInt(price) * BigInt(qty)) });
+const xa = normalizeExtracted({ kind: "PURCHASE_INVOICE", currency: "RIAL", seller: { name: "قاسم زاده ساری فردوسی (آقا ابیکا)" }, docNumber: "4258", date: "1405/06/21", total: "5550000000", lines: [xr("564", 21, "15000000"), xr(null, 16, "15000000"), xr("601", 18, "43000000")] });
+const xg = normalizeExtracted({ kind: "PURCHASE_INVOICE", currency: "RIAL", seller: { name: "تولیدی کیمیا" }, docNumber: "4358", date: "1405/06/21", total: "5550000000", lines: [xr("563", 21, "15000000"), xr(null, 16, "15000000"), xr("601", 18, "43000000")] });
+const cc = compareExtracted(xa, xg, "PURCHASE_INVOICE", false);
+const xf = cc.diffs.map((x) => x.field + (x.sub ? ":" + x.sub : "")).sort().join(",");
+ok(xf === "docRef,line:code,party", "اختلاف‌ها: فروشنده، شماره، کد ردیف ۱ — " + xf);
+ok(cc.compared > 10, "مقدارهای مقایسه‌شده " + cc.compared);
+ok(sameName("پوشاک کرال", "کرال") && !sameName("پوشاک گل", "پوشاک کرال") && sameName("فروشگاه علی رضایی", "علی  رضائی".replace("ئ", "ی")), "نام: کلمه‌های عمومی حساب نمی‌شوند");
+const xd = { ...emptyPurchaseDraft(), docRef: "4258", lines: [{ ...base, key: "l1", code: "564" }, { ...base, key: "l2" }, { ...base, key: "l3", code: "601" }] };
+const xc = withSnapshots({ kind: "PURCHASE_INVOICE", mainModel: "a", model: "b", mainName: "Claude", name: "Gemini", currency: "RIAL", ...cc }, xd);
+const f1 = crossFlags(xd, xc);
+ok(f1.filter((x) => x.level === "amber").length === 3 && f1.some((x) => x.line === 0 && x.msg.includes("۵۶۳")) && f1.every((x) => x.level !== "red"), "سه هشدار زرد، ردیف ۱ کنار خودش، هرگز قرمز");
+const xd2 = { ...xd, docRef: "4358", lines: xd.lines.map((l) => (l.key === "l1" ? { ...l, code: "563" } : l)) };
+const f2 = crossFlags(xd2, xc);
+ok(f2.filter((x) => x.level === "amber").length === 1 && f2.some((x) => x.field === "party"), "ویرایش بازبین هشدار همان خانه را برمی‌دارد");
+ok(crossFlags({ ...emptyReceiptDraft(), kind: "RECEIPT" } as never, xc).length === 0, "نوع عوض شد ← اختلاف‌های فاکتور نمی‌آید");
+const xs = compareExtracted(xg, xg, "PURCHASE_INVOICE", true);
+ok(xs.diffs.length === 0 && crossFlags(xd, withSnapshots({ ...xc, ...xs }, xd)).some((x) => x.level === "green"), "دو خواندن یکسان ← سبز");
+ok(compareExtracted(xa, normalizeExtracted({ kind: "RECEIPT" }), "PURCHASE_INVOICE", true).diffs[0]?.field === "kind", "نوع متفاوت بی آپلودکننده ← فقط اختلاف نوع");
+const shifted = normalizeExtracted({ ...xg, lines: [xr("999", 1, "1"), ...xg.lines] });
+ok(compareExtracted(xg, shifted, "PURCHASE_INVOICE", false).diffs.map((x) => x.field).join() === "count", "ردیف اضافه ← فقط تعداد ردیف (جفت با کد)");
+ok(lowResPages([{ w: 960, h: 1280 }, { w: 1707, h: 1280 }, { w: 0, h: 0 }]).join() === "1" && qualityFlags([{ w: 960, h: 1280 }])[0]?.level === "amber", "عکس ۹۶۰×۱۲۸۰ کم‌وضوح، ۱۷۰۷×۱۲۸۰ نه");
+ok(crossModelOf(normalizeSmartSettings({})) === "gemini-3.8-flash" && crossModelOf(normalizeSmartSettings({ model: "gemini-3.8-flash" })) !== "gemini-3.8-flash", "مدل دوم همیشه غیر از اصلی");

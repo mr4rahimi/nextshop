@@ -20,6 +20,13 @@ export interface SmartSettings {
   aiEnabled: boolean;
   /** مدل تصویری GapGPT برای خواندن مدرک */
   model: string;
+  /**
+   * خواندن دوم با مدل دیگر و مقایسه: هر جا دو مدل فرق داشتند (رقم، کد، فروشنده، شماره) زرد می‌شود.
+   * هزینه‌ی مدل دوم (پیش‌فرض Gemini Flash) حدود یک‌ششم Sonnet است. docs/plans/smart-entry.md «خواندن دوگانه».
+   */
+  crossCheck: boolean;
+  /** مدل خواندن دوم؛ اگر با مدل اصلی یکی بود، مدل دیگری از فهرست برداشته می‌شود */
+  crossModel: string;
   /** اختلاف قیمت با آخرین خرید بیش از این درصد ← هشدار زرد */
   priceAlertPct: number;
   /** دریافت مدرک از ربات بله (فروشنده فاکتور، مشتری رسید می‌فرستد) */
@@ -70,6 +77,8 @@ export const DEFAULT_SMART_SETTINGS: SmartSettings = {
   threshold: "0",
   aiEnabled: true,
   model: "claude-sonnet-5-5",
+  crossCheck: true,
+  crossModel: "gemini-3.8-flash",
   priceAlertPct: 20,
   botEnabled: false,
   botManager: true,
@@ -94,6 +103,8 @@ export function normalizeSmartSettings(raw: unknown): SmartSettings {
     threshold,
     aiEnabled: typeof r.aiEnabled === "boolean" ? r.aiEnabled : DEFAULT_SMART_SETTINGS.aiEnabled,
     model,
+    crossCheck: bool(r.crossCheck, DEFAULT_SMART_SETTINGS.crossCheck),
+    crossModel: typeof r.crossModel === "string" && r.crossModel.trim() ? r.crossModel.trim().slice(0, 80) : DEFAULT_SMART_SETTINGS.crossModel,
     priceAlertPct: Number.isInteger(pct) && pct >= 1 && pct <= 500 ? pct : DEFAULT_SMART_SETTINGS.priceAlertPct,
     botEnabled: bool(r.botEnabled, DEFAULT_SMART_SETTINGS.botEnabled),
     botManager: bool(r.botManager, DEFAULT_SMART_SETTINGS.botManager),
@@ -114,6 +125,18 @@ export function needsManager(s: SmartSettings, amount: bigint, source?: string |
   if (s.approval === "ACCOUNTANT") return false;
   if (s.approval === "MANAGER") return true;
   return amount > BigInt(s.threshold || "0");
+}
+
+/** مدل خواندن دوم — همیشه غیر از مدل اصلی */
+export function crossModelOf(s: Pick<SmartSettings, "model" | "crossModel">): string {
+  if (s.crossModel !== s.model) return s.crossModel;
+  return SMART_MODELS.find((m) => m.value !== s.model)?.value ?? "gemini-3.8-flash";
+}
+
+/** نام کوتاه مدل برای پیام‌ها («Claude Sonnet 5.5») */
+export function modelShortName(model: string): string {
+  const m = SMART_MODELS.find((x) => x.value === model);
+  return m ? m.label.split(" — ")[0] : model;
 }
 
 export function smartCostUsd(model: string, inT: number, outT: number): number {

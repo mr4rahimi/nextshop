@@ -40,7 +40,8 @@ import { buildPurchaseDraft, checkContext, learn, matchLines, matchParty, refNot
 import { buildOrgDraft, orgContext, postOrg, recentPeriods, rematchOrg } from "./org";
 import { readDocument, type Extracted } from "./read";
 import { buildReceiptDraft, postReceipt, receiptContext, rematchReceipt } from "./receipt";
-import { needsManager, normalizeSmartSettings, type SmartSettings } from "./settings";
+import { crossModelOf, modelShortName, needsManager, normalizeSmartSettings, type SmartSettings } from "./settings";
+import { compareExtracted, crossFlags, crossOf, qualityFlags, withSnapshots, lowResPages, type CrossCheck } from "./cross";
 
 type Tx = Prisma.TransactionClient;
 
@@ -89,10 +90,15 @@ async function buildFor(kind: SmartKind, doc: AccSmartDoc, raw: Extracted | null
   return null;
 }
 
-async function contextFor(doc: AccSmartDoc, d: AnyDraft, s: SmartSettings): Promise<{ ctx: AnyContext; flags: Flag[]; total: bigint }> {
+/**
+ * `flags` همه‌ی هشدارها؛ `extra` آن‌هایی که مرورگر خودش حساب نمی‌کند (ربات، کیفیت عکس) و کنار کنترل‌های
+ * زنده‌ی صفحه می‌آیند. هشدار خواندن دوگانه را مرورگر با `crossFlags` و هر ویرایش دوباره حساب می‌کند.
+ */
+async function contextFor(doc: AccSmartDoc, d: AnyDraft, s: SmartSettings): Promise<{ ctx: AnyContext; flags: Flag[]; extra: Flag[]; total: bigint }> {
   const out = await contextForKind(doc, d, s);
-  if (doc.source === "BALE") out.flags.push(...(await botFlags(doc, d)));
-  return out;
+  const pages = Array.isArray(doc.pages) ? (doc.pages as unknown as PageRef[]) : [];
+  const extra = [...qualityFlags(pages), ...(doc.source === "BALE" ? await botFlags(doc, d) : [])];
+  return { ...out, flags: [...out.flags, ...crossFlags(d, crossOf(doc.extracted)), ...extra], extra };
 }
 
 /**
@@ -338,32 +344,53 @@ async function readDoc(id: string) {
     }
     if (!pages.length && !doc.sourceText) throw new AccError("نه عکسی از مدرک هست نه متنی");
     const images = await pageDataUrls(pages);
-    const { extracted, usage } = await readDocument({
-      images,
-      text: doc.sourceText,
-      kindHint: hint,
-      note: doc.note,
-      ourName: acc?.sellerName ?? null,
-      apiKey: ai.apiKey,
-      model: s.model,
-    });
+    const lowRes = lowResPages(pages).length > 0;
+    const input = { images, text: doc.sourceText, kindHint: hint, note: doc.note, ourName: acc?.sellerName ?? null, apiKey: ai.apiKey, lowRes };
+    // خواندن دوگانه: دو مدل همزمان؛ اگر مدل اصلی نشد، خواندن مدل دوم جایش می‌نشیند
+    const second = s.crossCheck ? crossModelOf(s) : null;
+    const [r1, r2] = await Promise.allSettled([
+      readDocument({ ...input, model: s.model }),
+      second ? readDocument({ ...input, model: second }) : Promise.reject(new Error("off")),
+    ]);
+    if (r1.status === "rejected" && r2.status === "rejected") throw r1.reason;
+    const main = r1.status === "fulfilled" ? r1.value : (r2 as PromiseFulfilledResult<Awaited<ReturnType<typeof readDocument>>>).value;
+    const other = r1.status === "fulfilled" && r2.status === "fulfilled" ? r2.value : null;
+    const { extracted, usage } = main;
+    const cost = usage.costUsd + (r1.status === "fulfilled" && r2.status === "fulfilled" ? r2.value.usage.costUsd : 0);
     const kind: SmartKind = hint ?? extracted.kind;
     const draft = await buildFor(kind, doc, extracted);
+    let cross: CrossCheck | null = null;
+    if (other) {
+      const c = compareExtracted(extracted, other.extracted, kind, !hint);
+      cross = withSnapshots(
+        { kind, mainModel: usage.model, model: other.usage.model, mainName: modelShortName(usage.model), name: modelShortName(other.usage.model), currency: extracted.currency, ...c },
+        draft,
+      );
+    }
     const count = kind === "ORG_PAYMENTS" ? `${faNum(extracted.people.length)} نفر` : kind === "BANK_STATEMENT" ? `${faNum(extracted.statement?.rows.length ?? 0)} ردیف` : kind === "PURCHASE_INVOICE" ? `${faNum(extracted.lines.length)} ردیف` : extracted.total ? `${formatAmount(extracted.total)} ${extracted.currency === "RIAL" ? "ریال" : "تومان"}` : "";
+    const crossNote = !second
+      ? null
+      : cross
+        ? cross.diffs.length
+          ? `${faNum(cross.diffs.length)} اختلاف میان ${cross.mainName} و ${cross.name}`
+          : `${cross.mainName} و ${cross.name} یکسان خواندند`
+        : r1.status === "rejected"
+          ? `${modelShortName(s.model)} خوانده نشد؛ با ${modelShortName(second)} خوانده شد`
+          : `خواندن دوم با ${modelShortName(second)} نشد`;
     await prisma.accSmartDoc.update({
       where: { id },
       data: {
         status: "READY",
         kind,
-        extracted: extracted as unknown as Prisma.InputJsonValue,
+        extracted: { ...extracted, ...(cross ? { cross } : {}) } as unknown as Prisma.InputJsonValue,
         draft: (draft ?? undefined) as unknown as Prisma.InputJsonValue,
         ...summaryOf(draft),
-        aiModel: usage.model,
-        aiCostUsd: (doc.aiCostUsd ?? 0) + usage.costUsd,
+        aiModel: other ? `${usage.model} + ${other.usage.model}` : usage.model,
+        aiCostUsd: (doc.aiCostUsd ?? 0) + cost,
         aiMs: usage.ms,
         readAt: new Date(),
         error: null,
-        log: withLog(doc, "سیستم", "خواندن", [SMART_KIND_LABELS[kind], count, `${faNum(Math.round(usage.ms / 1000))} ثانیه`].filter(Boolean).join("، ")),
+        log: withLog(doc, "سیستم", "خواندن", [SMART_KIND_LABELS[kind], count, `${faNum(Math.round(usage.ms / 1000))} ثانیه`, lowRes ? "عکس کم‌وضوح" : null, crossNote].filter(Boolean).join("، ")),
       },
     });
   } catch (e) {
@@ -399,6 +426,7 @@ export async function smartDocView(id: string, access: StaffAccess) {
   const checked = draft ? await contextFor(doc, draft, s) : null;
   const ctx = checked?.ctx ?? null;
   const flags = checked?.flags ?? [];
+  const extraFlags = checked?.extra ?? qualityFlags(Array.isArray(doc.pages) ? (doc.pages as unknown as PageRef[]) : []);
   const [files, result] = await Promise.all([
     // تطبیق بانکی پیوست نمی‌گیرد؛ فایل صورت‌حساب روی خود مدرک می‌ماند
     doc.resultType && doc.resultId && doc.resultType !== "AccBankRecon" ? listAttachments(prisma, doc.resultType as "AccSmartDoc", doc.resultId) : listAttachments(prisma, SMART_DOC_TYPE, doc.id),
@@ -416,6 +444,8 @@ export async function smartDocView(id: string, access: StaffAccess) {
     draft,
     ctx,
     flags,
+    extraFlags,
+    cross: crossOf(doc.extracted),
     result,
     links,
     next,
